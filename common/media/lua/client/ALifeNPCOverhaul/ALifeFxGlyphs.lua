@@ -91,33 +91,48 @@ local function posOf(r)
     return nil
 end
 
+-- Expensive world lookups/projection are refreshed at 10 Hz; drawing still happens every UI frame.
+-- This keeps the overlay responsive while avoiding repeated shellFor + IsoUtils calls for unchanged rows.
+G.frameItems, G.frameAt, G.frameMode = G.frameItems or {}, G.frameAt or -1e12, G.frameMode
 function G.paint(layer, now)
     local mode = K.num("headGlyphs", 2)
-    if mode <= 0 then return end
-    local p = you()
-    if p == nil then return end
-    local pn, px, py = 0, nil, nil
-    pcall(function() pn = p:getPlayerNum(); px, py = p:getX(), p:getY() end)
-    if px == nil then return end
-    local range = K.num("headGlyphRange", 25)
-    local head = 120
-    local U = ALifeCues
-    if type(U) == "table" and type(U.DEFAULTS) == "table" and tonumber(U.DEFAULTS.hoverHeadPx) then head = tonumber(U.DEFAULTS.hoverHeadPx) end
-    local size = 20
-    for _, r in ipairs(G.wanted(rows(now), mode)) do
-        local kind = G.pick(r)
-        if kind ~= nil and not hoverOn(tostring(r.uid)) then
-            local x, y, z = posOf(r)
-            if x ~= nil and (x - px) ^ 2 + (y - py) ^ 2 <= range * range then
-                local sx, sy, zoom = K.toScreen(x, y, z, pn)
-                local tex = K.texAny(G.ICONS[kind])
-                if sx ~= nil and tex ~= nil and sx > -size and sy > -size and sx < layer.width + size and sy < layer.height + size then
-                    local s = math.max(12, math.floor(size / math.max(0.5, zoom or 1)))
-                    local gy = sy - head / (zoom or 1) - s - 2
-                    layer:drawRect(sx - s / 2 - 2, gy - 2, s + 4, s + 4, 0.55, 0.05, 0.05, 0.05)
-                    layer:drawTextureScaledAspect(tex, sx - s / 2, gy, s, s, 0.95, 1, 1, 1)
+    if mode <= 0 then G.frameItems = {}; return end
+    if now - G.frameAt >= 100 or G.frameMode ~= mode then
+        G.frameAt, G.frameMode = now, mode
+        local items = {}
+        local p = you()
+        local pn, px, py = 0, nil, nil
+        if p ~= nil then pcall(function() pn = p:getPlayerNum(); px, py = p:getX(), p:getY() end) end
+        if px ~= nil then
+            local range = K.num("headGlyphRange", 25)
+            local head = 120
+            local U = ALifeCues
+            if type(U) == "table" and type(U.DEFAULTS) == "table" and tonumber(U.DEFAULTS.hoverHeadPx) then head = tonumber(U.DEFAULTS.hoverHeadPx) end
+            local size = 20
+            for _, r in ipairs(G.wanted(rows(now), mode)) do
+                local uid = tostring(r.uid)
+                local kind = G.pick(r)
+                if kind ~= nil and not hoverOn(uid) then
+                    local x, y, z = posOf(r)
+                    if x ~= nil and (x - px) ^ 2 + (y - py) ^ 2 <= range * range then
+                        local sx, sy, zoom = K.toScreen(x, y, z, pn)
+                        local tex = K.texAny(G.ICONS[kind])
+                        if sx ~= nil and tex ~= nil then
+                            items[#items + 1] = { sx = sx, sy = sy, zoom = zoom, tex = tex, size = size, head = head }
+                        end
+                    end
                 end
             end
+        end
+        G.frameItems = items
+    end
+    for _, item in ipairs(G.frameItems) do
+        local sx, sy, zoom, size = item.sx, item.sy, item.zoom, item.size
+        if sx > -size and sy > -size and sx < layer.width + size and sy < layer.height + size then
+            local s = math.max(12, math.floor(size / math.max(0.5, zoom or 1)))
+            local gy = sy - item.head / (zoom or 1) - s - 2
+            layer:drawRect(sx - s / 2 - 2, gy - 2, s + 4, s + 4, 0.55, 0.05, 0.05, 0.05)
+            layer:drawTextureScaledAspect(item.tex, sx - s / 2, gy, s, s, 0.95, 1, 1, 1)
         end
     end
 end

@@ -50,16 +50,22 @@ end
 
 -- client poll: often while something is up or someone is with you, rarely otherwise
 F.view, F.askAt, F.viewAt = nil, -1e12, -1e12
-local function partyUp()
+-- partyRows can traverse/build the current party view. Do not ask for it on every rendered frame
+-- merely to decide whether the fight-strip remote poll should run at 500 or 3000 ms.
+F.partyAt, F.partyPresent = -1e12, false
+local function partyUp(now)
+    if now - F.partyAt < 500 then return F.partyPresent end
+    F.partyAt = now
     local M = ALifeLLMTalk
     local get = type(M) == "table" and (M.partyRows or M.partyData) or nil
-    if type(get) ~= "function" then return false end
+    if type(get) ~= "function" then F.partyPresent = false; return false end
     local ok, rows = pcall(get, ALifeSide.you())
-    return ok and type(rows) == "table" and #rows > 0
+    F.partyPresent = ok and type(rows) == "table" and #rows > 0
+    return F.partyPresent
 end
 function F.poll(now)
     local busy = F.view ~= nil and ((F.view.zb or "") ~= "" or (F.view.pb or "") ~= "")
-    local gap = (busy or partyUp()) and 500 or 3000
+    local gap = (busy or partyUp(now)) and 500 or 3000
     if now - F.askAt < gap then return F.view end
     F.askAt = now
     local R = ALifeRemote
