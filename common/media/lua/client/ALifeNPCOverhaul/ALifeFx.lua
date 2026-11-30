@@ -174,6 +174,12 @@ end
 -- hitches globally; this block attributes the ALifeFx layer's cost to each painter.
 -- One compact report is emitted every 10 seconds (monotonic engine milliseconds).
 K._perf = K._perf or { painters = {}, lastReport = 0, frames = 0, frameTotal = 0, frameWorst = 0, errors = 0 }
+local function perfClock(clock)
+    if clock == nil then return nil end
+    local ok, value = pcall(clock)
+    if ok and type(value) == "number" then return value end
+    return nil
+end
 local function perfRecord(name, elapsed)
     local p = K._perf.painters
     local r = p[name]
@@ -204,13 +210,13 @@ local function perfReport(now)
 end
 function K.runPainters(layer, now, dt)
     local clock = type(getTimestampMs) == "function" and getTimestampMs or nil
-    local frameStart = clock and clock() or nil
+    local frameStart = perfClock(clock)
     for _, name in ipairs(K.paintOrder) do
         local f = K.painters[name]
         if type(f) == "function" and not K.paintErr[name] then
-            local t0 = clock and clock() or nil
+            local t0 = perfClock(clock)
             local ok, e = pcall(f, layer, now, dt)
-            local t1 = clock and clock() or nil
+            local t1 = perfClock(clock)
             if t0 ~= nil and t1 ~= nil then perfRecord(name, math.max(0, t1 - t0)) end
             if not ok then
                 K._perf.errors = K._perf.errors + 1
@@ -219,8 +225,9 @@ function K.runPainters(layer, now, dt)
             end
         end
     end
-    if frameStart ~= nil then
-        local frameElapsed = math.max(0, clock() - frameStart)
+    local frameEnd = perfClock(clock)
+    if frameStart ~= nil and frameEnd ~= nil then
+        local frameElapsed = math.max(0, frameEnd - frameStart)
         K._perf.frames = K._perf.frames + 1
         K._perf.frameTotal = K._perf.frameTotal + frameElapsed
         if frameElapsed > K._perf.frameWorst then K._perf.frameWorst = frameElapsed end
