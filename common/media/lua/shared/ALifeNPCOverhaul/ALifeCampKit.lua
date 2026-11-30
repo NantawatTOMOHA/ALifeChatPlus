@@ -239,12 +239,29 @@ function K.beat()
     if h == K.lastHour then return 0 end
     K.lastHour = h
     local p = K.player()
-    local n = 0
+    local n, totalMs = 0, 0
+    local slow = {}
+    local clock = type(getTimestampMs) == "function" and getTimestampMs or nil
     for _, e in ipairs(K.hourlies) do
         if not K.dead[e.tag] then
+            local t0 = clock and clock() or nil
             local ok, err = pcall(e.f, p, h)
+            local elapsed = 0
+            if t0 ~= nil then
+                local t1 = clock()
+                elapsed = math.max(0, t1 - t0)
+                totalMs = totalMs + elapsed
+                if elapsed >= 1 then slow[#slow + 1] = { tag = e.tag, ms = elapsed } end
+            end
             if ok then n = n + 1 else K.dead[e.tag] = true; K.log(e.tag, "hourly error, off for this session: " .. tostring(err)) end
         end
+    end
+    if totalMs >= 5 then
+        table.sort(slow, function(a, b) return a.ms > b.ms end)
+        local parts = {}
+        for i = 1, math.min(8, #slow) do parts[#parts + 1] = slow[i].tag .. "=" .. string.format("%.1fms", slow[i].ms) end
+        K.log("[ALifeCampKitPerf]", string.format("hour=%d total=%.1fms callbacks=%d%s",
+            h, totalMs, n, #parts > 0 and (" slow: " .. table.concat(parts, ", ")) or ""))
     end
     return n
 end
