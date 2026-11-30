@@ -234,18 +234,41 @@ K.hourlies = K.hourlies or {}
 K.dead = K.dead or {}
 function K.hourly(tag, f) K.hourlies[#K.hourlies + 1] = { tag = tag, f = f } end
 K.lastHour = K.lastHour or -1
+local function perfClock(clock)
+    if clock == nil then return nil end
+    local ok, value = pcall(clock)
+    if ok and type(value) == "number" then return value end
+    return nil
+end
 function K.beat()
     local h = math.floor(K.hours())
     if h == K.lastHour then return 0 end
     K.lastHour = h
     local p = K.player()
-    local n = 0
+    local n, totalMs = 0, 0
+    local timings = {}
+    local clock = type(getTimestampMs) == "function" and getTimestampMs or nil
     for _, e in ipairs(K.hourlies) do
         if not K.dead[e.tag] then
+            local t0 = perfClock(clock)
             local ok, err = pcall(e.f, p, h)
-            if ok then n = n + 1 else K.dead[e.tag] = true; K.log(e.tag, "hourly error, off for this session: " .. tostring(err)) end
+            local t1 = perfClock(clock)
+            local elapsed = (t0 ~= nil and t1 ~= nil) and math.max(0, t1 - t0) or nil
+            if elapsed ~= nil then totalMs = totalMs + elapsed end
+            timings[#timings + 1] = tostring(e.tag) .. "=" .. (elapsed ~= nil and string.format("%.2fms", elapsed) or "n/a") .. (ok and "" or " ERROR")
+            if ok then
+                n = n + 1
+            else
+                K.dead[e.tag] = true
+                K.log(e.tag, "hourly error, off for this session: " .. tostring(err))
+            end
+        else
+            timings[#timings + 1] = tostring(e.tag) .. "=disabled"
         end
     end
+    K.log("[ALifeCampKitPerf]", string.format("hour=%d callbacks=%d/%d total=%s details={%s}",
+        h, n, #K.hourlies, clock and string.format("%.2fms", totalMs) or "timer-unavailable",
+        table.concat(timings, " | ")))
     return n
 end
 local Events = ALifeSide.hooks("world", "ALifeCampKit")
