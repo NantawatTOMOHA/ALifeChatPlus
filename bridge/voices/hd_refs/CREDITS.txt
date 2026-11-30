@@ -1,0 +1,5 @@
+HD NPC voices: short samples of real readers, used by Chatterbox (MIT, Resemble AI) to clone each voice.
+Source: LibriSpeech ASR corpus, test-clean (Panayotov, Chen, Povey, Khudanpur, 2015), openslr.org/12, CC BY 4.0.
+File name = LibriSpeech reader id. Each file = a few clean utterances of that reader glued to ~12 s, level matched,
+saved as Ogg Vorbis. No famous or public figures; readers are LibriVox volunteers (public domain audiobooks).
+Chatterbox adds Resemble AI's Perth watermark (inaudible) to everything it makes.
