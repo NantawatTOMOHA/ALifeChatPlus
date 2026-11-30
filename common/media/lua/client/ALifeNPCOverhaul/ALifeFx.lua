@@ -170,14 +170,48 @@ function K.paint(name, f)
     if K.painters[name] == nil then K.paintOrder[#K.paintOrder + 1] = name end
     K.painters[name] = f
 end
+-- Temporary low-overhead profiler: attributes the expensive runPainters() frame to its
+-- individual painters. It only prints one compact summary every 10 seconds.
+K._perf = K._perf or { painters = {}, lastReport = 0 }
+local function perfRecord(name, elapsed)
+    local p = K._perf.painters
+    local r = p[name]
+    if r == nil then r = { calls = 0, total = 0, worst = 0 }; p[name] = r end
+    r.calls = r.calls + 1
+    r.total = r.total + elapsed
+    if elapsed > r.worst then r.worst = elapsed end
+end
+local function perfReport(now)
+    local p = K._perf
+    if now == nil or now - p.lastReport < 10000 then return end
+    p.lastReport = now
+    local rows = {}
+    for name, r in pairs(p.painters) do
+        rows[#rows + 1] = { name = name, calls = r.calls, total = r.total, worst = r.worst }
+    end
+    table.sort(rows, function(a, b) return a.total > b.total end)
+    local out = {}
+    for i = 1, math.min(8, #rows) do
+        local r = rows[i]
+        out[#out + 1] = string.format("%s n=%d total=%.1fms avg=%.2fms max=%.1fms",
+            r.name, r.calls, r.total, r.calls > 0 and r.total / r.calls or 0, r.worst)
+    end
+    if #out > 0 then print("[ALifeFxPerf] 10s " .. table.concat(out, " | ")) end
+    K._perf.painters = {}
+end
 function K.runPainters(layer, now, dt)
+    local clock = type(getTimestampMs) == "function" and getTimestampMs or nil
     for _, name in ipairs(K.paintOrder) do
         local f = K.painters[name]
         if type(f) == "function" and not K.paintErr[name] then
+            local t0 = clock and clock() or nil
             local ok, e = pcall(f, layer, now, dt)
+            local t1 = clock and clock() or nil
+            if t0 ~= nil and t1 ~= nil then perfRecord(name, math.max(0, t1 - t0)) end
             if not ok then K.paintErr[name] = true; print("[ALifeFx] painter " .. tostring(name) .. " off for this session: " .. tostring(e)) end
         end
     end
+    perfReport(now)
 end
 function K.layer()
     if K._layer then return K._layer end
