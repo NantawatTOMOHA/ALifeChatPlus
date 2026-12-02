@@ -174,6 +174,7 @@ end
 -- hitches globally; this block attributes the ALifeFx layer's cost to each painter.
 -- One compact report is emitted every 10 seconds (monotonic engine milliseconds).
 K._perf = K._perf or { painters = {}, lastReport = 0, frames = 0, frameTotal = 0, frameWorst = 0, errors = 0 }
+K.setting("fxPerf", false, "Diagnostics: profile each A-Life UI painter (adds per-frame timing overhead)")
 local function perfClock(clock)
     if clock == nil then return nil end
     local ok, value = pcall(clock)
@@ -209,30 +210,36 @@ local function perfReport(now)
     p.painters, p.frames, p.frameTotal, p.frameWorst, p.errors = {}, 0, 0, 0, 0
 end
 function K.runPainters(layer, now, dt)
-    local clock = type(getTimestampMs) == "function" and getTimestampMs or nil
-    local frameStart = perfClock(clock)
+    -- Per-painter timing is diagnostic only: keep the normal render path free of clock calls.
+    local profile = K.on("fxPerf")
+    local clock = profile and type(getTimestampMs) == "function" and getTimestampMs or nil
+    local frameStart = profile and perfClock(clock) or nil
     for _, name in ipairs(K.paintOrder) do
         local f = K.painters[name]
         if type(f) == "function" and not K.paintErr[name] then
-            local t0 = perfClock(clock)
+            local t0 = profile and perfClock(clock) or nil
             local ok, e = pcall(f, layer, now, dt)
-            local t1 = perfClock(clock)
-            if t0 ~= nil and t1 ~= nil then perfRecord(name, math.max(0, t1 - t0)) end
+            if profile then
+                local t1 = perfClock(clock)
+                if t0 ~= nil and t1 ~= nil then perfRecord(name, math.max(0, t1 - t0)) end
+            end
             if not ok then
-                K._perf.errors = K._perf.errors + 1
+                if profile then K._perf.errors = K._perf.errors + 1 end
                 K.paintErr[name] = true
                 print("[ALifeFx] painter " .. tostring(name) .. " off for this session: " .. tostring(e))
             end
         end
     end
-    local frameEnd = perfClock(clock)
-    if frameStart ~= nil and frameEnd ~= nil then
-        local frameElapsed = math.max(0, frameEnd - frameStart)
-        K._perf.frames = K._perf.frames + 1
-        K._perf.frameTotal = K._perf.frameTotal + frameElapsed
-        if frameElapsed > K._perf.frameWorst then K._perf.frameWorst = frameElapsed end
+    if profile then
+        local frameEnd = perfClock(clock)
+        if frameStart ~= nil and frameEnd ~= nil then
+            local frameElapsed = math.max(0, frameEnd - frameStart)
+            K._perf.frames = K._perf.frames + 1
+            K._perf.frameTotal = K._perf.frameTotal + frameElapsed
+            if frameElapsed > K._perf.frameWorst then K._perf.frameWorst = frameElapsed end
+        end
+        perfReport(now)
     end
-    perfReport(now)
 end
 function K.layer()
     if K._layer then return K._layer end
