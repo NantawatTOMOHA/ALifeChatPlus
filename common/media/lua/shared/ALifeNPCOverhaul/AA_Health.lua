@@ -189,7 +189,7 @@ function HL.writeFile()
         for _, o in ipairs(HL.offs) do
             w:write("  game hour " .. f1(o.at) .. ": " .. o.feature .. " - " .. o.why .. "\r\n")
         end
-        w:write("\r\nCOST (per 5 seconds: average over the session / last 5 s; slowest single call)\r\n")
+        w:write("\r\nCOST (per 5 seconds: average over the session / last 5 s; largest sampled call)\r\n")
         w:write("  ms/5s    calls/5s   last ms  last calls  max ms   handler\r\n")
         for _, r in ipairs(HL.rows()) do
             w:write(string.format("  %-8s %-10s %-8s %-11s %-8s %s\r\n", f1(r.ms5), f1(r.calls5), f1(r.lastMs), tostring(r.lastCalls), tostring(math.floor(r.max)), r.label))
