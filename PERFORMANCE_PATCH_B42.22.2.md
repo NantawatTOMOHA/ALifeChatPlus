@@ -71,7 +71,7 @@ The nearby zombie samples in this capture were small (about 4–13); this is not
 
 The original refresh loop called `ModData.add` from `store()` for each NPC. Since ModData serializes the complete copies table, a batch of N records could serialize the growing table N times. The branch now marks the table dirty and flushes once per batch (or at most once per second while a long batch is in progress); the death hook still flushes immediately.
 
-The protect/capture pass is now a queue processed across ALifeTick invocations with a 1 ms per-call budget and a 12-item hard ceiling. Nearby discovery is reduced to once every 15 seconds, and its registry scan now rejects clearly distant records using their last known position before resolving live shells. Heavy and respawn phases have separate profiler labels. Respawn scans also cache the single-player coordinates once per scan rather than calling player getters for every saved NPC.
+The protect/capture pass is now a queue processed across ALifeTick invocations with a 1 ms per-call budget and a 4-item hard ceiling. Nearby discovery is reduced to once every 15 seconds, and its registry scan now rejects clearly distant records using their last known position before resolving live shells. Heavy and respawn phases have separate profiler labels. Respawn scans also cache the single-player coordinates once per scan rather than calling player getters for every saved NPC.
 
 The per-record refresh is budgeted, but the initial nearby discovery call and the respawn table scan are still measured in the next run; do not assume their worst-case cost is eliminated yet.
 
