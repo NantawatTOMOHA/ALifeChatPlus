@@ -56,3 +56,30 @@ This capture is useful for identifying non-horde hitches, but it does **not** re
 6. Enable `fxPerf` only for a separate diagnostic capture if painter attribution is needed; leave it off for the normal performance comparison.
 
 Keep this PR unmerged until Lua syntax checks, game launch, UI interaction, party overlay, RTS orders, and save-load regressions pass.
+
+
+## Follow-up source changes from the 05:28 DebugLog
+
+The same 2026-12-02 capture reports these background maxima:
+- `ALifeTalk_PermanentNPCs:tick`: 253.5 ms
+- `ALifeLLMTalk_Main:events`: 97.2 ms
+- `ALifeLLMTalk_Settlers:tick`: 56.4 ms
+
+The nearby zombie samples in this capture were small (about 4–13); this is not a 1,000–3,000 zombie stress test.
+
+### Permanent NPC copies
+
+The original refresh loop called `ModData.add` from `store()` for each NPC. Since ModData serializes the complete copies table, a batch of N records could serialize the growing table N times. The branch now marks the table dirty and flushes once per batch (or at most once per second while a long batch is in progress); the death hook still flushes immediately.
+
+The protect/capture pass is now a queue processed across ALifeTick invocations with a 1 ms per-call budget and a 12-item hard ceiling. Nearby discovery is reduced to once every 15 seconds, and its registry scan now rejects clearly distant records using their last known position before resolving live shells. Heavy and respawn phases have separate profiler labels. Respawn scans also cache the single-player coordinates once per scan rather than calling player getters for every saved NPC.
+
+The per-record refresh is budgeted, but the initial nearby discovery call and the respawn table scan are still measured in the next run; do not assume their worst-case cost is eliminated yet.
+
+### Ambient horde-event counting
+
+When `ProjectALife.Perception.snapshotFor` is available, `ALifeLLMTalk_Events` now reuses its recent zombie snapshot and cached coordinates rather than making a second full `getZombieList()` pass with Java position/UID queries for every loaded zombie. It retains the old scan as a fallback when the A-Life snapshot API is unavailable. Dead and A-Life-owned shells are still filtered before the ambient horde count is recorded.
+
+### Settlers
+
+The Settlers base check remains on its existing 30-second interval. Its 56.4 ms maximum may be the one-time load repair or a base-rehome pass; the patch does not reduce its cadence blindly because that could delay settler home/party state reconciliation.
+
