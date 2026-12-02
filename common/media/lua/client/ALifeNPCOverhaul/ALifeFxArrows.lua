@@ -94,30 +94,35 @@ function A.paint(layer, now)
     local sx, sy = K.toScreen(px, py, pz, pn)
     if sx == nil then return end
     local w, h = layer.width, layer.height
-    local list = A.wanted(A.refresh(now), mode)
+    -- Reuse the cached party rows and filter in place below; A.wanted() would allocate a
+    -- fresh list every frame even when the overlay has nothing to show.
+    local list = A.refresh(now)
     local shown, max = 0, K.num("edgeArrowMax", 6)
     local mx, my = 0, 0
     pcall(function() mx, my = getMouseX(), getMouseY() end)
     local tm = getTextManager()
     for _, r in ipairs(list) do
-        if shown >= max then break end
-        local tx, ty = K.toScreen(r.x, r.y, tonumber(r.z) or 0, pn)
-        if tx ~= nil then
-            local x, y, dx, dy = A.edgePoint(sx, sy, tx, ty, w, h, 28)
-            if x ~= nil then
-                shown = shown + 1
-                local c = A.COL[A.state(r)] or A.COL.fine
-                local a = (math.floor(tonumber(r.z) or 0) ~= math.floor(pz)) and 0.45 or 0.92
-                arrow(layer, x, y, dx, dy, c, a)
-                if (mx - x) ^ 2 + (my - y) ^ 2 < 22 * 22 then
-                    local text = tostring(r.name or "?")
-                    local act = r.activity or r.where
-                    if type(act) == "string" and act ~= "" then text = text .. ": " .. act end
-                    local tw = tm:MeasureStringX(UIFont.Small, text)
-                    local lx = math.max(4, math.min(w - tw - 12, x - tw / 2))
-                    local ly = y + (dy > 0 and -36 or 18)
-                    layer:drawRect(lx - 6, ly - 2, tw + 12, 20, 0.8, 0.07, 0.065, 0.06)
-                    layer:drawText(text, lx, ly, c[1], c[2], c[3], 1, UIFont.Small)
+        if type(r) == "table" and tonumber(r.x) and tonumber(r.y)
+                and (not r.atBase or (mode >= 2 and r.alarm)) then
+            if shown >= max then break end
+            local tx, ty = K.toScreen(r.x, r.y, tonumber(r.z) or 0, pn)
+            if tx ~= nil then
+                local x, y, dx, dy = A.edgePoint(sx, sy, tx, ty, w, h, 28)
+                if x ~= nil then
+                    shown = shown + 1
+                    local c = A.COL[A.state(r)] or A.COL.fine
+                    local a = (math.floor(tonumber(r.z) or 0) ~= math.floor(pz)) and 0.45 or 0.92
+                    arrow(layer, x, y, dx, dy, c, a)
+                    if (mx - x) ^ 2 + (my - y) ^ 2 < 22 * 22 then
+                        local text = tostring(r.name or "?")
+                        local act = r.activity or r.where
+                        if type(act) == "string" and act ~= "" then text = text .. ": " .. act end
+                        local tw = tm:MeasureStringX(UIFont.Small, text)
+                        local lx = math.max(4, math.min(w - tw - 12, x - tw / 2))
+                        local ly = y + (dy > 0 and -36 or 18)
+                        layer:drawRect(lx - 6, ly - 2, tw + 12, 20, 0.8, 0.07, 0.065, 0.06)
+                        layer:drawText(text, lx, ly, c[1], c[2], c[3], 1, UIFont.Small)
+                    end
                 end
             end
         end
