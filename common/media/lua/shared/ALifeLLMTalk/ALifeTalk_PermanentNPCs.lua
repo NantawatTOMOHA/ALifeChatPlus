@@ -9,7 +9,15 @@ local Copies = {
     data = nil,
     pendingRespawn = {},
     lastHeavy = 0,
-    heavyIntervalMs = 4000,     -- full protect + capture only every 4s
+    heavyIntervalMs = 4000,     -- start a refresh pass every 4s; process it over bounded ALifeTick slices
+    captureIntervalMs = 15000,  -- nearby discovery is broader; do not rescan the whole registry every 4s
+    lastCapture = 0,
+    heavyQueue = nil,
+    heavyCursor = 1,
+    heavyBudgetMs = 1,
+    heavyMaxPerCall = 12,
+    lastSaveMs = 0,
+    saveIntervalMs = 1000,
     respawnCheckMs = 2500,
     lastRespawnCheck = 0,
     dirty = false,
@@ -162,49 +170,123 @@ local function tryRespawn(uid, snap)
 end
 
 -- Heavy work only every few seconds
-local function heavyTick()
-    local now = nowMs()
-    if now - Copies.lastHeavy < Copies.heavyIntervalMs then return end
-    Copies.lastHeavy = now
+local function processHeavyItem(item, Registry, d)
+    local uid = tostring(item.uid)
+    local snap = d.npcs[uid]
+    local actor = nil
+    if Registry and type(Registry.read) == "function" then actor = Registry.read(uid) end
 
-    -- Capture nearby (only when Talk mod is ready)
-    local M = ALifeLLMTalk
-    if type(M) == "table" and type(M.nearbyNpcs) == "function" then
-        for _, p in ipairs(ALifeSide.mpServer() and ALifeSide.online() or { ALifeSide.you() }) do -- MP: near every player
-            local list = M.nearbyNpcs(p:getX(), p:getY(), p:getZ(), 50) or {}
-            for _, entry in ipairs(list) do
-                if entry.record then store(entry.record) end
-            end
+    if actor and actor.lifecycle == "dead" then
+        -- Preserve the nearby-capture behavior before applying the dormant protection.
+        if item.fallback and (snap == nil or snap.lifecycle == "dead") then
+            store(item.fallback)
+            snap = d.npcs[uid]
         end
+        if snap and snap.lifecycle ~= "dead" and Registry and type(Registry.update) == "function" then
+            pcall(function()
+                Registry.update(uid, actor.revision, function(record)
+                    record.lifecycle = "dormant"
+                    record.activity = "idle"
+                    record.intent = "hold"
+                    record.worldPosition = snap.worldPosition or record.worldPosition
+                    if type(snap.memory) == "table" then
+                        record.memory = deepCopy(snap.memory)
+                    end
+                end)
+            end)
+        end
+    elseif actor and actor.lifecycle ~= "dead" then
+        store(actor)
+    elseif item.fallback then
+        store(item.fallback)
     end
+end
 
-    -- Light protect: only look at NPCs we already have copies of
-    local Registry = ProjectALife and ProjectALife.ActorRegistry
-    if Registry and type(Registry.read) == "function" then
-        local d = getData()
-        for uid, snap in pairs(d.npcs) do
-            if snap.lifecycle ~= "dead" then
-                local actor = Registry.read(uid)
-                if actor and actor.lifecycle == "dead" then
-                    pcall(function()
-                        Registry.update(uid, actor.revision, function(record)
-                            record.lifecycle = "dormant"
-                            record.activity = "idle"
-                            record.intent = "hold"
-                            record.worldPosition = snap.worldPosition or record.worldPosition
-                            if type(snap.memory) == "table" then
-                                record.memory = deepCopy(snap.memory)
-                            end
-                        end)
+local function beginHeavyScan(now)
+    local queue, seen = {}, {}
+    local M = ALifeLLMTalk
+
+    -- Discover nearby NPCs less often. M.nearbyNpcs now rejects distant records before shell lookup.
+    if now - Copies.lastCapture >= Copies.captureIntervalMs
+            and type(M) == "table" and type(M.nearbyNpcs) == "function" then
+        Copies.lastCapture = now
+        local okPlayers, players = pcall(function()
+            return ALifeSide.mpServer() and ALifeSide.online() or { ALifeSide.you() }
+        end)
+        if okPlayers and type(players) == "table" then
+            for _, player in ipairs(players) do
+                if player ~= nil then
+                    local okList, list = pcall(function()
+                        return M.nearbyNpcs(player:getX(), player:getY(), player:getZ(), 50) or {}
                     end)
-                elseif actor and actor.lifecycle ~= "dead" then
-                    store(actor) -- refresh copy
+                    if okList and type(list) == "table" then
+                        for _, entry in ipairs(list) do
+                            local record = type(entry) == "table" and entry.record or nil
+                            local uid = type(record) == "table" and record.uid or nil
+                            if uid ~= nil then
+                                uid = tostring(uid)
+                                if not seen[uid] then
+                                    queue[#queue + 1] = { uid = uid, fallback = record }
+                                    seen[uid] = true
+                                end
+                            end
+                        end
+                    end
                 end
             end
         end
     end
-    -- ModData.add serializes the whole copies table. Flush once per batch, not once per NPC.
-    if Copies.dirty then save() end
+
+    local d = getData()
+    for uid, snap in pairs(d.npcs) do
+        uid = tostring(uid)
+        if type(snap) == "table" and snap.lifecycle ~= "dead" and not seen[uid] then
+            queue[#queue + 1] = { uid = uid }
+            seen[uid] = true
+        end
+    end
+
+    Copies.heavyQueue = queue
+    Copies.heavyCursor = 1
+    Copies.lastHeavy = now
+end
+
+-- Refresh permanent copies in short slices. A single full registry pass used to run in one
+-- ALifeTick callback and serialize ModData once per NPC, producing large periodic stalls.
+local function heavyTick()
+    local now = nowMs()
+    if Copies.heavyQueue == nil then
+        if now - Copies.lastHeavy < Copies.heavyIntervalMs then return end
+        beginHeavyScan(now)
+    end
+
+    local queue = Copies.heavyQueue or {}
+    local cursor = tonumber(Copies.heavyCursor) or 1
+    local Registry = ProjectALife and ProjectALife.ActorRegistry
+    local d = getData()
+    local started = nowMs()
+    local processed = 0
+    local maxItems = math.max(1, math.floor(tonumber(Copies.heavyMaxPerCall) or 12))
+    local budgetMs = math.max(0.5, tonumber(Copies.heavyBudgetMs) or 1)
+
+    while cursor <= #queue and processed < maxItems do
+        local item = queue[cursor]
+        cursor = cursor + 1
+        processed = processed + 1
+        pcall(processHeavyItem, item, Registry, d)
+        if processed % 2 == 0 and nowMs() - started >= budgetMs then break end
+    end
+    Copies.heavyCursor = cursor
+
+    local complete = cursor > #queue
+    if Copies.dirty and (complete or now - Copies.lastSaveMs >= Copies.saveIntervalMs) then
+        save()
+        Copies.lastSaveMs = now
+    end
+    if complete then
+        Copies.heavyQueue = nil
+        Copies.heavyCursor = 1
+    end
 end
 
 local function respawnTick()
