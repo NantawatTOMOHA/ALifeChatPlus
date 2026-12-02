@@ -1,6 +1,6 @@
-# Stutter diagnostics patch — B42.22.2
+# Stutter diagnostics and low-overhead performance patch — B42.22.2
 
-This branch adds **measurement only**. It does not change NPC decisions, schedules, painter order, callback cadence, save data, or A-Life feature settings.
+This branch adds low-risk Lua-side allocation and idle-path reductions plus opt-in diagnostics. It does not change NPC decisions, schedules, painter order, save data, or A-Life feature settings.
 
 ## What one capture records
 
@@ -20,14 +20,19 @@ Keep all four outputs from the same run:
 
 Do not mix files from different sessions.
 
-### New ALifeFx instrumentation
-Every 10 seconds, `[ALifeFxPerf]` reports:
+### ALifeFx painter profiling (opt-in)
+Painter timing is **off by default** so the normal render path does not make clock calls for every painter on every frame. For a diagnostic capture, enable the A-Life NPC Overhaul option **Diagnostics: profile each A-Life UI painter** (`fxPerf=true`). While enabled, every 10 seconds `[ALifeFxPerf]` reports:
 - number of world-layer frames measured;
 - total, average, and worst time spent in the complete ALifeFx painter layer;
 - per-painter calls, total, average, and worst time;
 - painter errors.
 
+The glyph and arrow painters also iterate the existing cached party rows directly instead of allocating a new filtered list on every render frame. The RTS painter now skips player/mouse/party-row work while idle with no selection, drag, or order mark.
+
 This decomposes the previously expensive `ALifeFx.lua:runPainters` aggregate into the individual registered painters (head glyphs, edge arrows, camp marks, fight strip, RTS).
+
+### ALifeHealth timing overhead
+Handler call counts remain exact. Elapsed time is sampled once per eight successful calls by default and extrapolated, rather than calling the engine clock twice on every callback. The reported maximum is the largest sampled call, not a guaranteed maximum across every invocation. This keeps the health report useful while reducing its own hot-path overhead.
 
 ### New camp hourly instrumentation
 Whenever the in-game hour changes, `[ALifeCampKitPerf]` reports:
