@@ -207,7 +207,7 @@ local function beginHeavyScan(now)
     local M = ALifeLLMTalk
 
     -- Discover nearby NPCs less often. M.nearbyNpcs now rejects distant records before shell lookup.
-    if now - Copies.lastCapture >= Copies.captureIntervalMs
+    if (Copies.lastCapture == 0 or now - Copies.lastCapture >= Copies.captureIntervalMs)
             and type(M) == "table" and type(M.nearbyNpcs) == "function" then
         Copies.lastCapture = now
         local okPlayers, players = pcall(function()
@@ -240,7 +240,7 @@ local function beginHeavyScan(now)
     local d = getData()
     for uid, snap in pairs(d.npcs) do
         uid = tostring(uid)
-        if type(snap) == "table" and snap.lifecycle ~= "dead" and not seen[uid] then
+        if type(snap) == "table" and not seen[uid] then
             queue[#queue + 1] = { uid = uid }
             seen[uid] = true
         end
