@@ -257,9 +257,13 @@ local function install()
     wrapRelationshipData()
     hookDeath()
     if type(Events) == "table" and Events.OnTick then
+        local runHeavy = type(ALifeHealth) == "table" and type(ALifeHealth.wrap) == "function"
+            and ALifeHealth.wrap("ALifeTalk_PermanentNPCs:heavy", heavyTick) or heavyTick
+        local runRespawn = type(ALifeHealth) == "table" and type(ALifeHealth.wrap) == "function"
+            and ALifeHealth.wrap("ALifeTalk_PermanentNPCs:respawn", respawnTick) or respawnTick
         ALifeHealth.tickAdd("ALifeTalk_PermanentNPCs", function()
-            heavyTick()
-            respawnTick()
+            runHeavy()
+            runRespawn()
         end)
     end
     installed = true
