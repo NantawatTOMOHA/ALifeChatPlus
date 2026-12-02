@@ -720,6 +720,7 @@ function M.nearbyNpcs(x, y, z, tiles, exceptUid)
                 end
                 local sh = nil
                 if fn(pa.Talk, "shellFor") then pcall(function() sh = pa.Talk.shellFor(rec.uid) end) end
+                local wp = rec.worldPosition
                 if sh == nil and fn(pa.Speech, "findShell") and type(wp) == "table" and tonumber(wp.x)
                         and (wp.x - x) ^ 2 + ((tonumber(wp.y) or 0) - y) ^ 2 <= r2 * 4 then
                     pcall(function() sh = pa.Speech.findShell(tostring(rec.uid)) end)
