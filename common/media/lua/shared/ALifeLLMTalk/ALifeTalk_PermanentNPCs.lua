@@ -12,6 +12,7 @@ local Copies = {
     heavyIntervalMs = 4000,     -- full protect + capture only every 4s
     respawnCheckMs = 2500,
     lastRespawnCheck = 0,
+    dirty = false,
     respawnRadius = 45,
     maxRespawnTries = 6,
 }
@@ -32,9 +33,10 @@ local function getData()
 end
 
 local function save()
-    pcall(function()
+    local ok = pcall(function()
         if ModData.add then ModData.add(TAG, getData()) end
     end)
+    if ok then Copies.dirty = false end
 end
 
 local function deepCopy(t, seen)
@@ -74,7 +76,7 @@ local function store(actor)
     local old = d.npcs[snap.uid]
     if old == nil or (snap.lifecycle ~= "dead" and (old.lifecycle == "dead" or snap.savedAtMs > (old.savedAtMs or 0))) then
         d.npcs[snap.uid] = snap
-        save()
+        Copies.dirty = true
     end
 end
 
@@ -201,6 +203,8 @@ local function heavyTick()
             end
         end
     end
+    -- ModData.add serializes the whole copies table. Flush once per batch, not once per NPC.
+    if Copies.dirty then save() end
 end
 
 local function respawnTick()
@@ -236,7 +240,10 @@ local function hookDeath()
             local uid = type(data) == "table" and data.ProjectALifeUID
             if uid then
                 local actor = ProjectALife.ActorRegistry and ProjectALife.ActorRegistry.read(uid)
-                if actor then store(actor) end
+                if actor then
+                    store(actor)
+                    if Copies.dirty then save() end -- death snapshots are rare and should persist immediately
+                end
             end
         end)
         return original(shell)
