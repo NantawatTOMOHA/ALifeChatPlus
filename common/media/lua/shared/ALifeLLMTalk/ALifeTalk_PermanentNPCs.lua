@@ -383,6 +383,7 @@ end
 
 local function respawnTick()
     local now = nowMs()
+    if Copies.respawnCursor == nil and now - (Copies.respawnLastSweepMs or 0) < Copies.respawnCheckMs then return end
     local d = getData()
     local isMp = ALifeSide.mpServer()
     if Copies.respawnIsMp ~= isMp then
