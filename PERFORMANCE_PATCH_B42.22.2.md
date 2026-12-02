@@ -1,0 +1,58 @@
+# B42.22.2 performance patch — ALifeChatPlus
+
+Date: 2026-12-02  
+Target: Project Zomboid B42.22.2, single-player  
+Scope: low-risk Lua-side overhead reductions based on the 2026-12-02 05:29 Rukx capture and current source.  
+Safety: source only; no save, Workshop installation, or live game files are changed.
+
+## Evidence from the 2026-12-02 05:29 capture
+
+This capture is useful for identifying non-horde hitches, but it does **not** reproduce the user's large-horde case.
+
+- 05:30:23 — 2,025.7 ms frame, 2,023.9 ms attributed to Lua. Vanilla `MainScreen.lua:1667` accounts for 1,628.9 ms; `KnoxMenuScene.lua:3278` 311.3 ms; EscapeFromZomboidFirearms 44.3 ms.
+- 05:30:24 — 556.3 ms frame, with `TIYLFullClothingUIFix.lua:3284` at 492.9 ms.
+- 05:32:11 — 6,570.3 ms frame, 3,090.3 ms Lua and 3,480.0 ms engine. `A-Qo-Life/PublicMapServer.lua:3` accounts for 1,321.1 ms; vanilla WorldGen attachments 669.1 ms; ProjectALife runtime module load 162.9 ms.
+- 05:34:14 — 16,573.6 ms frame, 10,692.5 ms Lua and 5,881.0 ms engine. ProjectALife server bootstrap startup is 3,215.3 ms; ALifeHandlers runner is 634.3 ms across 24,038 calls; WaterRestoration is 578.5 ms across 24,037 calls; BulkPallets is 521.0 ms across 24,037 calls; Railroader is 404.8 ms across 24,037 calls. The matching call counts suggest a high-volume event fan-out during load, but the exact event still needs attribution.
+- 05:34:20 — 1,254.8 ms frame, 947.7 ms Lua. ProjectALifeJimmy Residents Adopt is 162.1 ms, Manage 94.7 ms, Stores 92.1 ms, Residents Server 69.7 ms, and ALifeCampKit 62.5 ms.
+- The capture records Lua/GC and engine-only pauses, including GC readings up to about 1.76 s and engine-only frames above 1.6 s. These cannot be fixed solely by editing ALifeChatPlus Lua.
+- The log reports zero zombies at 05:33:50 and four at 05:34:14. It therefore cannot validate performance with 1,000–3,000 zombies.
+
+## Source changes in this branch
+
+1. **ALifeHealth timing sampler**
+   - Exact successful-call counts are retained.
+   - Elapsed time is sampled once per eight successful calls by default and extrapolated.
+   - The reported maximum is the largest sampled call, not a guaranteed maximum over every invocation.
+   - This removes two engine-clock reads from seven out of every eight hot callback calls.
+
+2. **ALifeFx profiling becomes opt-in**
+   - `fxPerf` defaults to false.
+   - Normal painter execution no longer performs per-painter clock calls.
+   - The existing painter profiler remains available for targeted diagnostic runs.
+
+3. **Head glyphs and edge arrows**
+   - Iterate the already cached party rows directly.
+   - Avoid allocating a new filtered list every render frame.
+   - Preserve the existing display filters and drawing logic.
+
+4. **RTS overlay idle path**
+   - When there is no selected NPC, no drag, no active middle-button press, and no order mark, skip player/mouse lookups and party-row refresh.
+   - Input handling and selected-NPC rendering remain unchanged.
+
+## What this patch does not claim
+
+- It does not prove that the user's large-horde movement stutter is fixed.
+- It does not fix the engine-only or GC pauses by itself.
+- It does not modify ProjectALifeJimmy, ProjectALifeNPCs, A-Qo-Life, WaterRestoration, BulkPallets, Railroader, TIYLFullClothingUIFix, or KnoxInventoryBeta. Their source-level hotspots require separate review and runtime checks.
+- No Lua runtime test, game launch, save-load, or horde benchmark has been run in this environment.
+
+## Required validation
+
+1. Apply this branch only to a copy of the mod and back up the save.
+2. Run the same B42.22.2 save and mod list with the same route and camera.
+3. Capture the four Rukx files from one session: console, stutters, summary, and totals.
+4. Compare frame-time spikes and GC readings before/after.
+5. Repeat at 1,000, 2,000, and 3,000 zombies. The current 05:29 capture is not a substitute for this test.
+6. Enable `fxPerf` only for a separate diagnostic capture if painter attribution is needed; leave it off for the normal performance comparison.
+
+Keep this PR unmerged until Lua syntax checks, game launch, UI interaction, party overlay, RTS orders, and save-load regressions pass.
