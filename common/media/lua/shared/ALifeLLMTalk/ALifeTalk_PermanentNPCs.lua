@@ -14,12 +14,19 @@ local Copies = {
     lastCapture = 0,
     heavyQueue = nil,
     heavyCursor = 1,
+    heavyScan = nil,
     heavyBudgetMs = 1,
     heavyMaxPerCall = 4,
+    heavyScanMaxPerCall = 16,
     lastSaveMs = 0,
     saveIntervalMs = 5000,
-    respawnCheckMs = 2500,
-    lastRespawnCheck = 0,
+    respawnBudgetPerCall = 96,
+    respawnCursor = nil,
+    respawnSeen = {},
+    respawnPlayerX = nil,
+    respawnPlayerY = nil,
+    respawnIsMp = false,
+    respawnLastSweepMs = 0,
     dirty = false,
     respawnRadius = 45,
     maxRespawnTries = 6,
@@ -202,71 +209,154 @@ local function processHeavyItem(item, Registry, d)
     end
 end
 
-local function beginHeavyScan(now)
-    local queue, seen = {}, {}
-    local M = ALifeLLMTalk
-
-    -- Discover nearby NPCs less often. M.nearbyNpcs now rejects distant records before shell lookup.
-    if (Copies.lastCapture == 0 or now - Copies.lastCapture >= Copies.captureIntervalMs)
-            and type(M) == "table" and type(M.nearbyNpcs) == "function" then
-        Copies.lastCapture = now
-        local okPlayers, players = pcall(function()
-            return ALifeSide.mpServer() and ALifeSide.online() or { ALifeSide.you() }
-        end)
-        if okPlayers and type(players) == "table" then
-            for _, player in ipairs(players) do
-                if player ~= nil then
-                    local okList, list = pcall(function()
-                        return M.nearbyNpcs(player:getX(), player:getY(), player:getZ(), 50) or {}
-                    end)
-                    if okList and type(list) == "table" then
-                        for _, entry in ipairs(list) do
-                            local record = type(entry) == "table" and entry.record or nil
-                            local uid = type(record) == "table" and record.uid or nil
-                            if uid ~= nil then
-                                uid = tostring(uid)
-                                if not seen[uid] then
-                                    queue[#queue + 1] = { uid = uid, fallback = record }
-                                    seen[uid] = true
-                                end
-                            end
-                        end
-                    end
-                end
+local function capturePlayerPositions()
+    local positions = {}
+    local players = nil
+    local okPlayers, result = pcall(function()
+        return ALifeSide.mpServer() and ALifeSide.online() or { ALifeSide.you() }
+    end)
+    if okPlayers and type(result) == "table" then players = result end
+    for _, player in ipairs(players or {}) do
+        if player ~= nil then
+            local ok, x, y, z = pcall(function()
+                return player:getX(), player:getY(), player:getZ()
+            end)
+            if ok and type(x) == "number" and type(y) == "number" then
+                positions[#positions + 1] = { x = x, y = y, z = tonumber(z) or 0 }
             end
         end
     end
+    return positions
+end
 
-    local d = getData()
-    for uid, snap in pairs(d.npcs) do
-        uid = tostring(uid)
-        if type(snap) == "table" and not seen[uid] then
-            queue[#queue + 1] = { uid = uid }
-            seen[uid] = true
+local function isNearCapturePlayer(record, positions, radius)
+    local pos = type(record) == "table" and record.worldPosition or nil
+    if type(pos) ~= "table" or type(pos.x) ~= "number" or type(pos.y) ~= "number" then return false end
+    local r2 = radius * radius
+    for _, player in ipairs(positions) do
+        if math.abs(math.floor(player.z) - math.floor(tonumber(pos.z) or 0)) <= 1 then
+            local dx, dy = player.x - pos.x, player.y - pos.y
+            if dx * dx + dy * dy <= r2 then return true end
         end
     end
+    return false
+end
 
-    Copies.heavyQueue = queue
+local function captureLiveFallback(uid, record)
+    local pa = ProjectALife
+    if type(record) ~= "table" or record.lifecycle ~= "active" then return nil end
+    local shell = nil
+    if pa and pa.Talk and type(pa.Talk.shellFor) == "function" then
+        pcall(function() shell = pa.Talk.shellFor(uid) end)
+    end
+    if shell == nil and pa and pa.Speech and type(pa.Speech.findShell) == "function" then
+        pcall(function() shell = pa.Speech.findShell(tostring(uid)) end)
+    end
+    if shell == nil then return nil end
+    if pa and pa.Speech and type(pa.Speech.alive) == "function" then
+        local ok, alive = pcall(pa.Speech.alive, shell)
+        if not ok or alive ~= true then return nil end
+    end
+    return record
+end
+
+local function beginHeavyScan(now)
+    local Registry = ProjectALife and ProjectALife.ActorRegistry
+    local order = Registry and type(Registry.order) == "table" and Registry.order or nil
+    local captureDue = (Copies.lastCapture == 0 or now - Copies.lastCapture >= Copies.captureIntervalMs)
+    Copies.heavyScan = {
+        queue = {},
+        seen = {},
+        registry = Registry,
+        order = order,
+        registryCursor = 1,
+        registryDone = order == nil,
+        data = getData().npcs,
+        dataKey = nil,
+        dataDone = false,
+        players = captureDue and capturePlayerPositions() or {},
+        captureDue = captureDue,
+        startedAt = now,
+    }
+    if captureDue then Copies.lastCapture = now end
+    Copies.heavyQueue = Copies.heavyScan.queue
     Copies.heavyCursor = 1
     Copies.lastHeavy = now
 end
 
--- Refresh permanent copies in short slices. A single full registry pass used to run in one
--- ALifeTick callback and serialize ModData once per NPC, producing large periodic stalls.
+-- Queue discovery itself is sliced. The previous implementation called nearbyNpcs() and
+-- traversed every stored copy in one OnTick, before its supposedly bounded processing loop.
+local function fillHeavyQueue(scan)
+    local maxItems = math.max(1, math.floor(tonumber(Copies.heavyScanMaxPerCall) or 16))
+    local processed = 0
+    local started = nowMs()
+    local budgetMs = math.max(0.5, tonumber(Copies.heavyBudgetMs) or 1)
+    local function enqueue(uid, fallback)
+        uid = tostring(uid)
+        if scan.seen[uid] then return end
+        scan.seen[uid] = true
+        scan.queue[#scan.queue + 1] = { uid = uid, fallback = fallback }
+    end
+
+    while processed < maxItems and nowMs() - started < budgetMs do
+        if not scan.registryDone then
+            local uid = scan.order[scan.registryCursor]
+            scan.registryCursor = scan.registryCursor + 1
+            if uid == nil then
+                scan.registryDone = true
+            else
+                processed = processed + 1
+                local Registry = scan.registry
+                local record = nil
+                if Registry and type(Registry.peek) == "function" then
+                    record = Registry.peek(uid)
+                elseif Registry and type(Registry.read) == "function" then
+                    record = Registry.read(uid)
+                end
+                if scan.captureDue and record ~= nil and isNearCapturePlayer(record, scan.players, 50) then
+                    local fallback = captureLiveFallback(uid, record)
+                    if fallback ~= nil then enqueue(uid, fallback) end
+                end
+            end
+        elseif not scan.dataDone then
+            local ok, key, snap = pcall(next, scan.data, scan.dataKey)
+            if not ok then
+                -- A key may have been removed while the sweep was in progress. Restarting is
+                -- safe because scan.seen suppresses duplicate queue entries.
+                scan.dataKey = nil
+            elseif key == nil then
+                scan.dataDone = true
+            else
+                scan.dataKey = key
+                processed = processed + 1
+                if type(snap) == "table" then enqueue(key, nil) end
+            end
+        else
+            break
+        end
+    end
+    return scan.registryDone and scan.dataDone
+end
+
+-- Refresh permanent copies in bounded discovery and processing slices. No full Registry or
+-- ModData table traversal is allowed to run in a single ALifeTick callback.
 local function heavyTick()
     local now = nowMs()
-    if Copies.heavyQueue == nil then
+    if Copies.heavyScan == nil then
         if now - Copies.lastHeavy < Copies.heavyIntervalMs then return end
         beginHeavyScan(now)
     end
 
-    local queue = Copies.heavyQueue or {}
+    local scan = Copies.heavyScan
+    fillHeavyQueue(scan)
+
+    local queue = scan.queue
     local cursor = tonumber(Copies.heavyCursor) or 1
-    local Registry = ProjectALife and ProjectALife.ActorRegistry
+    local Registry = scan.registry
     local d = getData()
     local started = nowMs()
     local processed = 0
-    local maxItems = math.max(1, math.floor(tonumber(Copies.heavyMaxPerCall) or 12))
+    local maxItems = math.max(1, math.floor(tonumber(Copies.heavyMaxPerCall) or 4))
     local budgetMs = math.max(0.5, tonumber(Copies.heavyBudgetMs) or 1)
 
     while cursor <= #queue and processed < maxItems do
@@ -278,12 +368,14 @@ local function heavyTick()
     end
     Copies.heavyCursor = cursor
 
-    local complete = cursor > #queue
-    if Copies.dirty and (complete or now - Copies.lastSaveMs >= Copies.saveIntervalMs) then
+    local discoveryComplete = scan.registryDone and scan.dataDone
+    local processingComplete = cursor > #queue
+    if Copies.dirty and (processingComplete or now - Copies.lastSaveMs >= Copies.saveIntervalMs) then
         save()
         Copies.lastSaveMs = now
     end
-    if complete then
+    if discoveryComplete and processingComplete then
+        Copies.heavyScan = nil
         Copies.heavyQueue = nil
         Copies.heavyCursor = 1
     end
@@ -291,31 +383,63 @@ end
 
 local function respawnTick()
     local now = nowMs()
-    if now - Copies.lastRespawnCheck < Copies.respawnCheckMs then return end
-    Copies.lastRespawnCheck = now
-
     local d = getData()
     local isMp = ALifeSide.mpServer()
-    local playerX, playerY = nil, nil
-    if not isMp then
+    if Copies.respawnIsMp ~= isMp then
+        Copies.respawnIsMp = isMp
+        Copies.respawnCursor = nil
+        Copies.respawnSeen = {}
+    end
+
+    if not isMp and Copies.respawnPlayerX == nil then
         local player = ALifeSide.you()
         if player ~= nil then
-            pcall(function() playerX, playerY = player:getX(), player:getY() end)
+            pcall(function()
+                Copies.respawnPlayerX, Copies.respawnPlayerY = player:getX(), player:getY()
+            end)
         end
     end
-    for uid, snap in pairs(d.npcs) do
-        if snap.worldPosition and playerNear(snap.worldPosition, Copies.respawnRadius, isMp, playerX, playerY) then
-            local entry = Copies.pendingRespawn[uid] or { tries = 0 }
-            entry.tries = entry.tries + 1
-            if entry.tries <= Copies.maxRespawnTries then
-                if tryRespawn(uid, snap) then
-                    Copies.pendingRespawn[uid] = nil
+
+    local maxItems = math.max(1, math.floor(tonumber(Copies.respawnBudgetPerCall) or 96))
+    local processed = 0
+    while processed < maxItems do
+        local ok, uid, snap = pcall(next, d.npcs, Copies.respawnCursor)
+        if not ok then
+            -- Recover from a record being removed during a sweep; seen prevents duplicate work.
+            Copies.respawnCursor = nil
+        elseif uid == nil then
+            Copies.respawnCursor = nil
+            Copies.respawnSeen = {}
+            Copies.respawnPlayerX, Copies.respawnPlayerY = nil, nil
+            Copies.respawnLastSweepMs = now
+            break
+        else
+            Copies.respawnCursor = uid
+            processed = processed + 1
+            uid = tostring(uid)
+            if not Copies.respawnSeen[uid] then
+                Copies.respawnSeen[uid] = true
+                if type(snap) == "table" and snap.worldPosition
+                        and playerNear(snap.worldPosition, Copies.respawnRadius, isMp,
+                            Copies.respawnPlayerX, Copies.respawnPlayerY) then
+                    local entry = Copies.pendingRespawn[uid] or { tries = 0, nextTryMs = 0 }
+                    if now >= (entry.nextTryMs or 0) then
+                        entry.tries = entry.tries + 1
+                        entry.nextTryMs = now + Copies.respawnCheckMs
+                        if entry.tries <= Copies.maxRespawnTries then
+                            if tryRespawn(uid, snap) then
+                                Copies.pendingRespawn[uid] = nil
+                            else
+                                Copies.pendingRespawn[uid] = entry
+                            end
+                        else
+                            Copies.pendingRespawn[uid] = nil
+                        end
+                    end
                 else
-                    Copies.pendingRespawn[uid] = entry
+                    Copies.pendingRespawn[uid] = nil
                 end
             end
-        else
-            Copies.pendingRespawn[uid] = nil
         end
     end
 end
