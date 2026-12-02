@@ -163,13 +163,19 @@ X.down = false
 local function middle() local d = false; pcall(function() d = isMouseButtonDown(2) == true end); return d end
 function X.step(layer, now)
     if not K.on("rtsOn") then if X.selN > 0 then X.clear() end; return end
+    -- Idle RTS overlay: when nobody is selected and no drag/order mark is active, only poll
+    -- the middle button. Do not query the player, mouse coordinates, or rebuild party rows.
+    local isDown = middle()
+    if not isDown and not X.down and X.selN <= 0 then
+        if X.mark ~= nil and now - X.mark.at > 1500 then X.mark = nil end
+        return
+    end
     local p = you()
     if p == nil then return end
     local pn, pz = 0, 0
     pcall(function() pn = p:getPlayerNum(); pz = math.floor(p:getZ()) end)
     local mx, my = 0, 0
     pcall(function() mx, my = getMouseX(), getMouseY() end)
-    local isDown = middle()
     local rows = X.people(now)
     if isDown and not X.down then
         X.down = true
