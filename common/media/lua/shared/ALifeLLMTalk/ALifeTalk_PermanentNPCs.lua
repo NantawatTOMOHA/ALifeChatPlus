@@ -127,12 +127,12 @@ local function wrapRelationshipData()
     M._permWrapped = true
 end
 
-local function playerNear(pos, radius)
-    if ALifeSide.mpServer() then return type(pos) == "table" and ALifeSide.nearest(pos.x or 0, pos.y or 0, radius) ~= nil end -- MP: any player
-    local p = ALifeSide.you()
-    if p == nil or type(pos) ~= "table" then return false end
-    local dx = p:getX() - (pos.x or 0)
-    local dy = p:getY() - (pos.y or 0)
+local function playerNear(pos, radius, isMp, playerX, playerY)
+    if type(pos) ~= "table" then return false end
+    if isMp then return ALifeSide.nearest(pos.x or 0, pos.y or 0, radius) ~= nil end -- MP: any player
+    if playerX == nil or playerY == nil then return false end
+    local dx = playerX - (pos.x or 0)
+    local dy = playerY - (pos.y or 0)
     return (dx * dx + dy * dy) <= (radius * radius)
 end
 
@@ -295,8 +295,16 @@ local function respawnTick()
     Copies.lastRespawnCheck = now
 
     local d = getData()
+    local isMp = ALifeSide.mpServer()
+    local playerX, playerY = nil, nil
+    if not isMp then
+        local player = ALifeSide.you()
+        if player ~= nil then
+            pcall(function() playerX, playerY = player:getX(), player:getY() end)
+        end
+    end
     for uid, snap in pairs(d.npcs) do
-        if snap.worldPosition and playerNear(snap.worldPosition, Copies.respawnRadius) then
+        if snap.worldPosition and playerNear(snap.worldPosition, Copies.respawnRadius, isMp, playerX, playerY) then
             local entry = Copies.pendingRespawn[uid] or { tries = 0 }
             entry.tries = entry.tries + 1
             if entry.tries <= Copies.maxRespawnTries then
