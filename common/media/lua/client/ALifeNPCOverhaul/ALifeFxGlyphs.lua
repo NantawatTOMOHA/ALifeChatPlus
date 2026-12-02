@@ -104,18 +104,22 @@ function G.paint(layer, now)
     local U = ALifeCues
     if type(U) == "table" and type(U.DEFAULTS) == "table" and tonumber(U.DEFAULTS.hoverHeadPx) then head = tonumber(U.DEFAULTS.hoverHeadPx) end
     local size = 20
-    for _, r in ipairs(G.wanted(rows(now), mode)) do
-        local kind = G.pick(r)
-        if kind ~= nil and not hoverOn(tostring(r.uid)) then
-            local x, y, z = posOf(r)
-            if x ~= nil and (x - px) ^ 2 + (y - py) ^ 2 <= range * range then
-                local sx, sy, zoom = K.toScreen(x, y, z, pn)
-                local tex = K.texAny(G.ICONS[kind])
-                if sx ~= nil and tex ~= nil and sx > -size and sy > -size and sx < layer.width + size and sy < layer.height + size then
-                    local s = math.max(12, math.floor(size / math.max(0.5, zoom or 1)))
-                    local gy = sy - head / (zoom or 1) - s - 2
-                    layer:drawRect(sx - s / 2 - 2, gy - 2, s + 4, s + 4, 0.55, 0.05, 0.05, 0.05)
-                    layer:drawTextureScaledAspect(tex, sx - s / 2, gy, s, s, 0.95, 1, 1, 1)
+    -- Iterate the cached party rows directly. G.wanted() remains available to callers, but
+    -- allocating a filtered table on every render frame only feeds Lua's garbage collector.
+    for _, r in ipairs(rows(now)) do
+        if type(r) == "table" and (not r.atBase or mode >= 2) then
+            local kind = G.pick(r)
+            if kind ~= nil and not hoverOn(tostring(r.uid)) then
+                local x, y, z = posOf(r)
+                if x ~= nil and (x - px) ^ 2 + (y - py) ^ 2 <= range * range then
+                    local sx, sy, zoom = K.toScreen(x, y, z, pn)
+                    local tex = K.texAny(G.ICONS[kind])
+                    if sx ~= nil and tex ~= nil and sx > -size and sy > -size and sx < layer.width + size and sy < layer.height + size then
+                        local s = math.max(12, math.floor(size / math.max(0.5, zoom or 1)))
+                        local gy = sy - head / (zoom or 1) - s - 2
+                        layer:drawRect(sx - s / 2 - 2, gy - 2, s + 4, s + 4, 0.55, 0.05, 0.05, 0.05)
+                        layer:drawTextureScaledAspect(tex, sx - s / 2, gy, s, s, 0.95, 1, 1, 1)
+                    end
                 end
             end
         end
