@@ -6,7 +6,7 @@
 --      calls by default and extrapolated. This avoids two engine-clock calls on every hot callback.
 -- Written to Zomboid/Lua/ALifeChatPlus_health.txt once a minute (and on every feature-off). A tester sends that one
 -- file. A short summary goes to the console every 5 minutes.
--- Performance: two clock reads per handler call; the file is written once a minute.
+-- Performance: one clock pair per sampled call (one in eight by default); the file is written once a minute.
 ALifeHealth = ALifeHealth or {}
 local HL = ALifeHealth
 HL.windowMs, HL.fileEveryMs, HL.consoleEveryMs = 5000, 60000, 300000
