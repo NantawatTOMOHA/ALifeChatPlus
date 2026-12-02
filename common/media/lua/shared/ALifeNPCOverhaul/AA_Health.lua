@@ -2,14 +2,17 @@
 --   1. FEATURE-OFF: when one of our systems hits an error and switches itself off for the session (they all do that
 --      instead of crashing), you see it: a one-time on-screen note per feature, and it's written down: when, which,
 --      why. Caught from our own console lines ("... off for this session"), so every system is covered, old and new.
---   2. COST: every one of our event handlers and background tick handlers is timed: calls and milliseconds per 5
---      seconds (average over the session and the last window) and the slowest single call.
+--   2. COST: event and background handler call counts are exact; elapsed time is sampled once per eight successful
+--      calls by default and extrapolated. This avoids two engine-clock calls on every hot callback.
 -- Written to Zomboid/Lua/ALifeChatPlus_health.txt once a minute (and on every feature-off). A tester sends that one
 -- file. A short summary goes to the console every 5 minutes.
 -- Performance: two clock reads per handler call; the file is written once a minute.
 ALifeHealth = ALifeHealth or {}
 local HL = ALifeHealth
 HL.windowMs, HL.fileEveryMs, HL.consoleEveryMs = 5000, 60000, 300000
+-- Timing is sampled to avoid two engine-clock calls on every hot event. Call counts remain exact;
+-- elapsed totals are extrapolated from one successful sample per N calls.
+HL.sampleEvery = math.max(1, math.floor(tonumber(HL.sampleEvery) or 8))
 HL.stats = HL.stats or {}       -- label -> { calls, ms, max, wCalls, wMs, windows, lastCalls, lastMs }
 HL.offs = HL.offs or {}         -- list of { at (game hours), real, feature, why }
 HL.offSeen = HL.offSeen or {}
@@ -39,12 +42,19 @@ function HL.wrap(label, fn)
     local w = HL.wrapped[fn]
     if w then return w end
     local s = stat(label)
+    local calls = 0
     w = function(...)
-        local t0 = now()
+        calls = calls + 1
+        local sampled = calls % HL.sampleEvery == 1
+        local t0 = sampled and now() or nil
         local a, b, c, d = fn(...)
-        local dt = now() - t0
-        s.calls, s.ms, s.wCalls, s.wMs = s.calls + 1, s.ms + dt, s.wCalls + 1, s.wMs + dt
-        if dt > s.max then s.max = dt end
+        s.calls, s.wCalls = s.calls + 1, s.wCalls + 1
+        if sampled then
+            local dt = math.max(0, now() - t0)
+            local estimate = dt * HL.sampleEvery
+            s.ms, s.wMs = s.ms + estimate, s.wMs + estimate
+            if dt > s.max then s.max = dt end
+        end
         return a, b, c, d
     end
     HL.wrapped[fn] = w
