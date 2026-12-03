@@ -50,16 +50,24 @@ end
 
 -- client poll: often while something is up or someone is with you, rarely otherwise
 F.view, F.askAt, F.viewAt = nil, -1e12, -1e12
-local function partyUp()
+F.partyAt, F.partyPresent = -1e12, false
+local function partyUp(now)
+    -- This is only a poll-rate hint. The old code rebuilt/read partyRows on EVERY UI frame.
+    -- Cache the answer for one second; fight state itself is still polled at 500 ms when busy.
+    if now - F.partyAt < 1000 then return F.partyPresent end
+    F.partyAt = now
     local M = ALifeLLMTalk
     local get = type(M) == "table" and (M.partyRows or M.partyData) or nil
-    if type(get) ~= "function" then return false end
-    local ok, rows = pcall(get, ALifeSide.you())
-    return ok and type(rows) == "table" and #rows > 0
+    if type(get) ~= "function" then F.partyPresent = false; return false end
+    local player = nil
+    pcall(function() player = ALifeSide.you() end)
+    local ok, rows = pcall(get, player)
+    F.partyPresent = ok and type(rows) == "table" and #rows > 0
+    return F.partyPresent
 end
 function F.poll(now)
     local busy = F.view ~= nil and ((F.view.zb or "") ~= "" or (F.view.pb or "") ~= "")
-    local gap = (busy or partyUp()) and 500 or 3000
+    local gap = (busy or partyUp(now)) and 500 or 3000
     if now - F.askAt < gap then return F.view end
     F.askAt = now
     local R = ALifeRemote
