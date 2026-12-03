@@ -44,7 +44,7 @@ This capture is useful for identifying non-horde hitches, but it does **not** re
 - It does not prove that the user's large-horde movement stutter is fixed.
 - It does not fix the engine-only or GC pauses by itself.
 - It does not modify ProjectALifeJimmy, ProjectALifeNPCs, A-Qo-Life, WaterRestoration, BulkPallets, Railroader, TIYLFullClothingUIFix, or KnoxInventoryBeta. Their source-level hotspots require separate review and runtime checks.
-- No Lua runtime test, game launch, save-load, or horde benchmark has been run in this environment.
+- The 8 changed Lua files passed the Lua 5.1 syntax workflow in GitHub Actions run `47008674838`. No Lua runtime test, game launch, save-load, or horde benchmark has been run in this environment.
 
 ## Required validation
 
@@ -55,7 +55,7 @@ This capture is useful for identifying non-horde hitches, but it does **not** re
 5. Repeat at 1,000, 2,000, and 3,000 zombies. The current 05:29 capture is not a substitute for this test.
 6. Enable `fxPerf` only for a separate diagnostic capture if painter attribution is needed; leave it off for the normal performance comparison.
 
-Keep this PR unmerged until Lua syntax checks, game launch, UI interaction, party overlay, RTS orders, and save-load regressions pass.
+Static Lua syntax checks now pass. Keep this PR unmerged until game launch, UI interaction, party overlay, RTS orders, save-load regressions, and the horde benchmark pass.
 
 
 ## Follow-up source changes from the 05:28 DebugLog
@@ -69,9 +69,9 @@ The nearby zombie samples in this capture were small (about 4–13); this is not
 
 ### Permanent NPC copies
 
-The original refresh loop called `ModData.add` from `store()` for each NPC. Since ModData serializes the complete copies table, a batch of N records could serialize the growing table N times. The branch now marks the table dirty and flushes once per batch (or at most once per second while a long batch is in progress); the death hook still flushes immediately.
+The original refresh loop called `ModData.add` from `store()` for each NPC. Since ModData serializes the complete copies table, a batch of N records could serialize the growing table N times. The branch now marks the table dirty and flushes once per batch (or at most once every five seconds while a long batch is in progress); the death hook still flushes immediately.
 
-The protect/capture pass is now a queue processed across ALifeTick invocations with a 1 ms per-call budget and a 4-item hard ceiling. Nearby discovery is reduced to once every 15 seconds, and its registry scan now rejects clearly distant records using their last known position before resolving live shells. Heavy and respawn phases have separate profiler labels. Respawn scans also cache the single-player coordinates once per scan rather than calling player getters for every saved NPC.
+The protect/capture pass is now a queue processed across ALifeTick invocations with a 1 ms per-call budget and a 4-item hard ceiling. Nearby discovery is reduced to once every 15 seconds, and its registry scan now rejects clearly distant records using their last known position before resolving live shells. Between those capture passes, the stored-copy refresh skips the live-registry traversal entirely. Heavy and respawn phases have separate profiler labels. Respawn scans also cache the single-player coordinates once per scan rather than calling player getters for every saved NPC.
 
 The per-record refresh is budgeted, but the initial nearby discovery call and the respawn table scan are still measured in the next run; do not assume their worst-case cost is eliminated yet.
 
