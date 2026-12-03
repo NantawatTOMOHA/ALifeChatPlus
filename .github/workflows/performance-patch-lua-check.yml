@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch origin main
-          mapfile -t files < <(git diff --name-only --diff-filter=ACMRT origin/main...HEAD | grep -E '\\.lua$' || true)
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMRT origin/main...HEAD | grep -E '\.lua$' || true)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "No changed Lua files."
             exit 0
