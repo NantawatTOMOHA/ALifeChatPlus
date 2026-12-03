@@ -270,7 +270,9 @@ local function beginHeavyScan(now)
         registry = Registry,
         order = order,
         registryCursor = 1,
-        registryDone = order == nil,
+        -- Only scan the live registry on the 15-second capture pass. Otherwise this
+        -- would walk the entire registry on every 4-second stored-copy refresh for no work.
+        registryDone = order == nil or not captureDue,
         data = getData().npcs,
         dataKey = nil,
         dataDone = false,
