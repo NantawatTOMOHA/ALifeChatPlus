@@ -95,7 +95,27 @@ local C = {
 }
 local function tone(t) return C[t or ""] or C.text end
 local function fontH(f) local h = 14; pcall(function() h = getTextManager():getFontHeight(f) end); return h end
-local function textW(s, f) local w = 8 * #tostring(s); pcall(function() w = getTextManager():MeasureStringX(f, tostring(s)) end); return w end
+-- Text measurement crosses the Lua/Java UI boundary. HUD labels repeat every frame,
+-- so retain measured widths for the current session instead of measuring identical strings
+-- on every render. Bound the cache to avoid growth from changing NPC-generated text.
+local TEXT_WIDTH_CACHE, TEXT_WIDTH_CACHE_COUNT = {}, 0
+local TEXT_WIDTH_CACHE_LIMIT = 512
+local function textW(s, f)
+    s = tostring(s)
+    local fontKey = tostring(f)
+    local byText = TEXT_WIDTH_CACHE[fontKey]
+    if byText and byText[s] ~= nil then return byText[s] end
+    local w = 8 * #s
+    pcall(function() w = getTextManager():MeasureStringX(f, s) end)
+    if byText == nil then byText = {}; TEXT_WIDTH_CACHE[fontKey] = byText end
+    if TEXT_WIDTH_CACHE_COUNT >= TEXT_WIDTH_CACHE_LIMIT then
+        TEXT_WIDTH_CACHE, TEXT_WIDTH_CACHE_COUNT = {}, 0
+        byText = {}; TEXT_WIDTH_CACHE[fontKey] = byText
+    end
+    byText[s] = w
+    TEXT_WIDTH_CACHE_COUNT = TEXT_WIDTH_CACHE_COUNT + 1
+    return w
+end
 
 ALifePartyHUD = ISPanel:derive("ALifePartyHUD")
 local P = ALifePartyHUD
