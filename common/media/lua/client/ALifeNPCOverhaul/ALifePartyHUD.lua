@@ -42,7 +42,7 @@ local function needState(d)
     if type(d) ~= "table" then return nil, nil, nil, nil end
     local t = now()
     local cached = NEED_CACHE[d]
-    if cached and t >= cached.at and t - cached.at < NEED_CACHE_MS then
+    if t > 0 and cached and t >= cached.at and t - cached.at < NEED_CACHE_MS then
         return cached.hw, cached.ht, cached.tw, cached.tt
     end
     local hw, ht, tw, tt = nil, nil, nil, nil
@@ -54,7 +54,7 @@ local function needState(d)
         end)
         if not ok then hw, ht, tw, tt = nil, nil, nil, nil end
     end
-    NEED_CACHE[d] = { at = t, hw = hw, ht = ht, tw = tw, tt = tt }
+    if t > 0 then NEED_CACHE[d] = { at = t, hw = hw, ht = ht, tw = tw, tt = tt } end
     return hw, ht, tw, tt
 end
 function H.alert(d)
@@ -199,7 +199,6 @@ function P:render()
     self:button("close", "x", bx, (HEAD - BTN) / 2, hb, true, false)
     self.hits[#self.hits + 1] = { x = 0, y = 0, w = self.width - 3 * (hb + 2) - 6, h = HEAD, id = "drag" }
     if not self.open then return end
-    local U = ALifeCues
     local fh = fontH(self.small)
     local y = HEAD + 3
     for _, d in ipairs(self.rows) do
