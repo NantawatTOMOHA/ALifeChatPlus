@@ -33,16 +33,36 @@ local function setPref(k, v) if fn(M, "uiSet") then M.uiSet("phud." .. k, v) end
 -- pure helpers (testable without the screen)
 local H = {}
 M.partyHud = H
+-- needWord performs repeated status/translation work. The same row is queried by
+-- update() (auto-hide) and render() (the visible card); share its result briefly.
+-- Weak keys avoid retaining departed NPC row tables.
+local NEED_CACHE = setmetatable({}, { __mode = "k" })
+local NEED_CACHE_MS = 250
+local function needState(d)
+    if type(d) ~= "table" then return nil, nil, nil, nil end
+    local t = now()
+    local cached = NEED_CACHE[d]
+    if cached and t >= cached.at and t - cached.at < NEED_CACHE_MS then
+        return cached.hw, cached.ht, cached.tw, cached.tt
+    end
+    local hw, ht, tw, tt = nil, nil, nil, nil
+    local U = ALifeCues
+    if fn(U, "needWord") then
+        local ok = pcall(function()
+            hw, ht = U.needWord("hunger", d.hunger)
+            tw, tt = U.needWord("thirst", d.thirst)
+        end)
+        if not ok then hw, ht, tw, tt = nil, nil, nil, nil end
+    end
+    NEED_CACHE[d] = { at = t, hw = hw, ht = ht, tw = tw, tt = tt }
+    return hw, ht, tw, tt
+end
 function H.alert(d)
     if type(d) ~= "table" then return false end
     if (tonumber(d.hp) or 100) < 35 then return true end
     if type(d.hurt) == "string" and (d.hurt:find("bitten") or d.hurt:find("bleeding") or d.hurt:find("downed")) then return true end
-    local U = ALifeCues
-    if fn(U, "needWord") then
-        local _, ht = U.needWord("hunger", d.hunger); local _, tt = U.needWord("thirst", d.thirst)
-        if ht == "red" or tt == "red" then return true end
-    end
-    return false
+    local _, ht, _, tt = needState(d)
+    return ht == "red" or tt == "red"
 end
 function H.rows(player)
     local get = M.partyRows or M.partyData
@@ -198,11 +218,9 @@ function P:render()
         -- line 2: hurt / needs, else the order
         local bits = {}
         if type(d.hurt) == "string" and d.hurt ~= "" then bits[#bits + 1] = { d.hurt, C.red } end
-        if fn(U, "needWord") then
-            local hw, ht = U.needWord("hunger", d.hunger); local tw, tt = U.needWord("thirst", d.thirst)
-            if hw then bits[#bits + 1] = { hw, tone(ht) } end
-            if tw then bits[#bits + 1] = { tw, tone(tt) } end
-        end
+        local hw, ht, tw, tt = needState(d)
+        if hw then bits[#bits + 1] = { hw, tone(ht) } end
+        if tw then bits[#bits + 1] = { tw, tone(tt) } end
         local x = 11
         if #bits == 0 then
             txt(self, tostring(d.orderText or d.order or "") .. " - " .. tostring(d.stance or ""), x, y + 3 + fh, C.dim, a, self.small)
