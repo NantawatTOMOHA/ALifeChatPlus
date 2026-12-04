@@ -2,10 +2,11 @@
 -- Run from repository root: lua5.1 tests/lua/test_alifefx_fight_cache.lua
 
 local K = {
+    VERSION = "test",
     setting = function() end,
     paint = function() end,
     on = function() return true end,
-    num = function(_, _, default) return default end,
+    num = function(_, default) return default end,
 }
 package.preload["ALifeNPCOverhaul/ALifeFx"] = function() return K end
 package.preload["ALifeNPCOverhaul/ALifeFightStrip"] = function() return true end
