@@ -60,4 +60,18 @@ F.paint(layer, 1048)
 assert(builds == 2, "changed person name must rebuild cached layout")
 assert(draws[1].text == "Rae is falling back", "updated person line text")
 
+
+-- A cold cache must retain the zombie label even if the first sample is already faded;
+-- the same row can become active again when a new fight refreshes zage.
+view = { pb = "winning", pwho = "Rae", zb = "pressed", zout = nil, zage = 6000 }
+draws = {}
+F.paint(layer, 1064)
+assert(builds == 3, "new view should build a fresh cache")
+assert(#draws == 2 and draws[2].alpha == 0, "expired cached zombie line remains invisible")
+view.zage = 100
+draws = {}
+F.paint(layer, 1080)
+assert(builds == 3, "age refresh must reuse cached text")
+assert(#draws == 2 and draws[2].alpha == 1, "refreshed fight must become visible again")
+
 print("PASS: ALifeFxFight paint-cache regression tests")
