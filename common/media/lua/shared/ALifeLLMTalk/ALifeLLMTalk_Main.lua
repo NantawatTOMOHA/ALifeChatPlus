@@ -711,6 +711,13 @@ function M.nearbyNpcs(x, y, z, tiles, exceptUid)
     if fn(pa.ActorRegistry, "each") then
         pcall(pa.ActorRegistry.each, function(rec)
             if rec.lifecycle == "active" then
+                local wp = rec.worldPosition
+                -- Registry positions are refreshed by A-Life. Reject clearly distant records before
+                -- resolving their live shell; keep a 2x-radius margin for slightly stale positions.
+                if type(wp) == "table" and tonumber(wp.x) and tonumber(wp.y) then
+                    local dx, dy = wp.x - x, wp.y - y
+                    if dx * dx + dy * dy > r2 * 4 then return false end
+                end
                 local sh = nil
                 if fn(pa.Talk, "shellFor") then pcall(function() sh = pa.Talk.shellFor(rec.uid) end) end
                 local wp = rec.worldPosition

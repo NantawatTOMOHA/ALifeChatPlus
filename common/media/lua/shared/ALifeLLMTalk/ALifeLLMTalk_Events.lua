@@ -131,16 +131,40 @@ function M.scanEventsFor(now)
         end
     end
     local zombies, zx, zy = 0, 0, 0
-    pcall(function()
-        local list = cell:getZombieList()
-        for i = 0, list:size() - 1 do
-            local z = list:get(i)
-            local x, y = z:getX(), z:getY()
-            if dist2(x, y, px, py) <= 30 * 30 and not z:isDead() and M.uidOf(z) == nil then
-                zombies, zx, zy = zombies + 1, zx + x, zy + y
+    -- Reuse ProjectALife's 200 ms zombie snapshot when available. The old path made a second
+    -- full Java getZombieList() pass and queried position/UID for every loaded zombie.
+    local perception = pa.Perception
+    local snapshot, usedSnapshot = nil, false
+    if fn(perception, "snapshotFor") then
+        local ok, result = pcall(perception.snapshotFor, now)
+        if ok and type(result) == "table" and type(result.bodies) == "table" then
+            snapshot, usedSnapshot = result, true
+        end
+    end
+    if usedSnapshot then
+        for _, sampled in ipairs(snapshot.bodies) do
+            local z, x, y = sampled.body, sampled.x, sampled.y
+            if z ~= nil and type(x) == "number" and type(y) == "number"
+                    and dist2(x, y, px, py) <= 30 * 30 then
+                local alive = true
+                pcall(function() alive = not z:isDead() end)
+                if alive and M.uidOf(z) == nil then
+                    zombies, zx, zy = zombies + 1, zx + x, zy + y
+                end
             end
         end
-    end)
+    else
+        pcall(function()
+            local list = cell:getZombieList()
+            for i = 0, list:size() - 1 do
+                local z = list:get(i)
+                local x, y = z:getX(), z:getY()
+                if dist2(x, y, px, py) <= 30 * 30 and not z:isDead() and M.uidOf(z) == nil then
+                    zombies, zx, zy = zombies + 1, zx + x, zy + y
+                end
+            end
+        end)
+    end
     local finds = {}
     local function sqPos(sq) local x, y, z = nil, nil, nil; pcall(function() x, y, z = sq:getX(), sq:getY(), sq:getZ() end); return x, y, z end
     if out.fire then

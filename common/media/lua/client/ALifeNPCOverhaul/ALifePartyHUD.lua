@@ -33,16 +33,36 @@ local function setPref(k, v) if fn(M, "uiSet") then M.uiSet("phud." .. k, v) end
 -- pure helpers (testable without the screen)
 local H = {}
 M.partyHud = H
+-- needWord performs repeated status/translation work. The same row is queried by
+-- update() (auto-hide) and render() (the visible card); share its result briefly.
+-- Weak keys avoid retaining departed NPC row tables.
+local NEED_CACHE = setmetatable({}, { __mode = "k" })
+local NEED_CACHE_MS = 250
+local function needState(d)
+    if type(d) ~= "table" then return nil, nil, nil, nil end
+    local t = now()
+    local cached = NEED_CACHE[d]
+    if t > 0 and cached and t >= cached.at and t - cached.at < NEED_CACHE_MS then
+        return cached.hw, cached.ht, cached.tw, cached.tt
+    end
+    local hw, ht, tw, tt = nil, nil, nil, nil
+    local U = ALifeCues
+    if fn(U, "needWord") then
+        local ok = pcall(function()
+            hw, ht = U.needWord("hunger", d.hunger)
+            tw, tt = U.needWord("thirst", d.thirst)
+        end)
+        if not ok then hw, ht, tw, tt = nil, nil, nil, nil end
+    end
+    if t > 0 then NEED_CACHE[d] = { at = t, hw = hw, ht = ht, tw = tw, tt = tt } end
+    return hw, ht, tw, tt
+end
 function H.alert(d)
     if type(d) ~= "table" then return false end
     if (tonumber(d.hp) or 100) < 35 then return true end
     if type(d.hurt) == "string" and (d.hurt:find("bitten") or d.hurt:find("bleeding") or d.hurt:find("downed")) then return true end
-    local U = ALifeCues
-    if fn(U, "needWord") then
-        local _, ht = U.needWord("hunger", d.hunger); local _, tt = U.needWord("thirst", d.thirst)
-        if ht == "red" or tt == "red" then return true end
-    end
-    return false
+    local _, ht, _, tt = needState(d)
+    return ht == "red" or tt == "red"
 end
 function H.rows(player)
     local get = M.partyRows or M.partyData
@@ -75,7 +95,27 @@ local C = {
 }
 local function tone(t) return C[t or ""] or C.text end
 local function fontH(f) local h = 14; pcall(function() h = getTextManager():getFontHeight(f) end); return h end
-local function textW(s, f) local w = 8 * #tostring(s); pcall(function() w = getTextManager():MeasureStringX(f, tostring(s)) end); return w end
+-- Text measurement crosses the Lua/Java UI boundary. HUD labels repeat every frame,
+-- so retain measured widths for the current session instead of measuring identical strings
+-- on every render. Bound the cache to avoid growth from changing NPC-generated text.
+local TEXT_WIDTH_CACHE, TEXT_WIDTH_CACHE_COUNT = {}, 0
+local TEXT_WIDTH_CACHE_LIMIT = 512
+local function textW(s, f)
+    s = tostring(s)
+    local fontKey = tostring(f)
+    local byText = TEXT_WIDTH_CACHE[fontKey]
+    if byText and byText[s] ~= nil then return byText[s] end
+    local w = 8 * #s
+    pcall(function() w = getTextManager():MeasureStringX(f, s) end)
+    if byText == nil then byText = {}; TEXT_WIDTH_CACHE[fontKey] = byText end
+    if TEXT_WIDTH_CACHE_COUNT >= TEXT_WIDTH_CACHE_LIMIT then
+        TEXT_WIDTH_CACHE, TEXT_WIDTH_CACHE_COUNT = {}, 0
+        byText = {}; TEXT_WIDTH_CACHE[fontKey] = byText
+    end
+    byText[s] = w
+    TEXT_WIDTH_CACHE_COUNT = TEXT_WIDTH_CACHE_COUNT + 1
+    return w
+end
 
 ALifePartyHUD = ISPanel:derive("ALifePartyHUD")
 local P = ALifePartyHUD
@@ -179,7 +219,6 @@ function P:render()
     self:button("close", "x", bx, (HEAD - BTN) / 2, hb, true, false)
     self.hits[#self.hits + 1] = { x = 0, y = 0, w = self.width - 3 * (hb + 2) - 6, h = HEAD, id = "drag" }
     if not self.open then return end
-    local U = ALifeCues
     local fh = fontH(self.small)
     local y = HEAD + 3
     for _, d in ipairs(self.rows) do
@@ -198,11 +237,9 @@ function P:render()
         -- line 2: hurt / needs, else the order
         local bits = {}
         if type(d.hurt) == "string" and d.hurt ~= "" then bits[#bits + 1] = { d.hurt, C.red } end
-        if fn(U, "needWord") then
-            local hw, ht = U.needWord("hunger", d.hunger); local tw, tt = U.needWord("thirst", d.thirst)
-            if hw then bits[#bits + 1] = { hw, tone(ht) } end
-            if tw then bits[#bits + 1] = { tw, tone(tt) } end
-        end
+        local hw, ht, tw, tt = needState(d)
+        if hw then bits[#bits + 1] = { hw, tone(ht) } end
+        if tw then bits[#bits + 1] = { tw, tone(tt) } end
         local x = 11
         if #bits == 0 then
             txt(self, tostring(d.orderText or d.order or "") .. " - " .. tostring(d.stance or ""), x, y + 3 + fh, C.dim, a, self.small)
