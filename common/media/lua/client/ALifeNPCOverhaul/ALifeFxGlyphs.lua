@@ -134,7 +134,8 @@ function G.paint(layer, now)
                 and item.sx < layer.width + size and item.sy < layer.height + size then
             local s = math.max(12, math.floor(size / math.max(0.5, item.zoom or 1)))
             local gy = item.sy - head / (item.zoom or 1) - s - 2
-            layer:drawRect(item.sx - s / 2 - 2, gy - 2, s + 4, s + 4, 0.55, 0.05, 0.05, 0.05)
+            -- The glyph texture is sufficient to communicate the state. Avoid an
+            -- additional translucent rectangle (one Java UI draw call) per glyph/frame.
             layer:drawTextureScaledAspect(item.tex, item.sx - s / 2, gy, s, s, 0.95, 1, 1, 1)
         end
     end
