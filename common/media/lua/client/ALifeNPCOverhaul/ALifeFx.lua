@@ -247,11 +247,16 @@ function K.layer()
     if ALifeFxLayer == nil then
         ALifeFxLayer = ISPanel:derive("ALifeFxLayer")
         function ALifeFxLayer:prerender()
-            local w, h = self.width, self.height
-            pcall(function() w, h = getCore():getScreenWidth(), getCore():getScreenHeight() end)
-            if self.width ~= w then self:setWidth(w) end
-            if self.height ~= h then self:setHeight(h) end
             local now = nowMs()
+            -- Display dimensions do not need a Java bridge call on every rendered frame.
+            -- Check twice per second; resizing still propagates promptly.
+            if now - (self.screenCheckAt or -1e12) >= 500 then
+                self.screenCheckAt = now
+                local w, h = self.width, self.height
+                pcall(function() w, h = getCore():getScreenWidth(), getCore():getScreenHeight() end)
+                if self.width ~= w then self:setWidth(w) end
+                if self.height ~= h then self:setHeight(h) end
+            end
             local dt = now - (self.lastMs or now)
             self.lastMs = now
             K.runPainters(self, now, dt)
