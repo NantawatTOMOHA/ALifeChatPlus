@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch origin main
-          mapfile -t files < <(git diff --name-only --diff-filter=ACMRT origin/main...HEAD | grep -E '\.lua$' || true)
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMRT origin/main...HEAD | grep -E '\.lua || true)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "No changed Lua files."
             exit 0
@@ -39,3 +39,5 @@ jobs:
             if ! luac5.1 -p "$file"; then failed=1; fi
           done
           exit "$failed"
+      - name: Run fight-strip cache regression tests
+        run: lua5.1 tests/lua/test_alifefx_fight_cache.lua
