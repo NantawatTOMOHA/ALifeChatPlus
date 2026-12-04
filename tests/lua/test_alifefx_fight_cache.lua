@@ -9,6 +9,7 @@ local K = {
 }
 package.preload["ALifeNPCOverhaul/ALifeFx"] = function() return K end
 package.preload["ALifeNPCOverhaul/ALifeFightStrip"] = function() return true end
+ALifeFx = K
 
 ALifeLLMTalk = {}
 ALifeSide = { mpClient = function() return false end }
