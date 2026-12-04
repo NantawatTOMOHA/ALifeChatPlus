@@ -90,12 +90,25 @@ function F.paint(layer, now)
     local row = { zb = v.zb, zout = v.zout, zage = (tonumber(v.zage) or 0) + extra, pb = v.pb, pwho = v.pwho }
     local lines = F.lines(row, K.num("fightStripFade", 5) * 1000)
     if #lines == 0 then return end
-    local tm = getTextManager()
-    local fh = tm:getFontHeight(UIFont.Medium)
+    -- Text metrics are invariant for a given line and font. Avoid crossing the Java
+    -- TextManager bridge and measuring the same fight label on every rendered frame.
+    F.textManager = F.textManager or getTextManager()
+    F.widthCache = F.widthCache or {}
+    F.widthCacheCount = F.widthCacheCount or 0
+    if F.fontHeight == nil then F.fontHeight = F.textManager:getFontHeight(UIFont.Medium) end
+    local tm, fh = F.textManager, F.fontHeight
     local sw = layer.width
     local y = math.floor(layer.height * 0.07)
     for _, l in ipairs(lines) do
-        local tw = tm:MeasureStringX(UIFont.Medium, l.text)
+        local tw = F.widthCache[l.text]
+        if tw == nil then
+            tw = tm:MeasureStringX(UIFont.Medium, l.text)
+            if F.widthCacheCount >= 128 then
+                F.widthCache, F.widthCacheCount = {}, 0
+            end
+            F.widthCache[l.text] = tw
+            F.widthCacheCount = F.widthCacheCount + 1
+        end
         local w = tw + 48
         local x = math.floor((sw - w) / 2)
         local c = COL[l.tone] or COL.gold
