@@ -100,9 +100,11 @@ function F.paint(layer, now)
             or cache.zb ~= v.zb or cache.zout ~= v.zout or cache.fadeMs ~= fadeMs then
         local row = { zb = v.zb, zout = v.zout, zage = tonumber(v.zage) or 0, pb = v.pb, pwho = v.pwho }
         local built = F.lines(row, fadeMs)
+        local hasPeopleLine = v.pb ~= nil and v.pb ~= "" and PPL[v.pb] ~= nil
+        local zombieLineIndex = hasPeopleLine and 2 or 1
         cache = { view = v, pb = v.pb, pwho = v.pwho, zb = v.zb, zout = v.zout, fadeMs = fadeMs, lines = {} }
         for i = 1, #built do
-            cache.lines[i] = { text = built[i].text, tone = built[i].tone, zombie = built[i].tone == (ZED[v.zb] and ZED[v.zb][2]) and v.zb ~= nil }
+            cache.lines[i] = { text = built[i].text, tone = built[i].tone, zombie = i == zombieLineIndex and v.zb ~= nil and ZED[v.zb] ~= nil }
         end
         F.paintCache = cache
     end
