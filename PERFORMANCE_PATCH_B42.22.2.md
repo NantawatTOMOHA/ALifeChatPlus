@@ -103,3 +103,5 @@ This is actionable evidence for the client overlay, not proof of the 1,000–3,0
 - `ALifeFx`: check screen dimensions at most twice per second instead of crossing the Java bridge on every frame.
 
 The 100 ms cache intentionally trades at most 100 ms of marker-position freshness for fewer repeated shell lookups and Java projection calls. It does not throttle NPC AI, combat, threat detection, or movement. Lua 5.1 CI and in-game UI interaction tests are required before merge. No save or installed Workshop files are changed by these source edits.
+
+- `ALifeFxRTS`: cache selected NPC shell positions and world-to-screen projections for 100 ms; continue drawing the selected-area highlight and name text every UI frame. Selection changes invalidate the cache immediately.
