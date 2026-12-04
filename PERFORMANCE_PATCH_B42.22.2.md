@@ -83,3 +83,23 @@ When `ProjectALife.Perception.snapshotFor` is available, `ALifeLLMTalk_Events` n
 
 The Settlers base check remains on its existing 30-second interval. Its 56.4 ms maximum may be the one-time load repair or a base-rehome pass; the patch does not reduce its cadence blindly because that could delay settler home/party state reconciliation.
 
+
+## 2026-12-04 follow-up: measured A-Life overlay frame-time hot paths
+
+The 2026-12-03 `sutter_log/log_01/re/hord/console_001.txt` contains direct `[ALifeFxPerf]` painter timings. Across repeated 10-second windows, the full overlay layer (`ALifeFx.lua` prerender) averaged roughly 25–94 ms per rendered frame. The dominant painters included:
+
+- `fightStrip`: commonly about 20–54 ms per call, worst samples around 75 ms.
+- `rts`: commonly about 3–24 ms per call, worst samples around 76 ms.
+- `headGlyphs`: commonly about 2–23 ms per call, worst samples around 75 ms.
+- `edgeArrows` and `campMarks` were negligible in these windows.
+
+This is actionable evidence for the client overlay, not proof of the 1,000–3,000 zombie scenario: the capture's live zombie count was not consistently available for the painter windows. The earlier source review also found `ALifeFxFight.partyUp()` was called before the poll interval check, causing `partyRows()` to be queried every UI frame. This branch already caches party presence for one second.
+
+### Additional changes in this follow-up
+
+- `ALifeFxFight`: keep the one-second party-presence cache and the existing 500 ms active / 3,000 ms idle fight-view polling; no combat or NPC decision logic changes.
+- `ALifeFxGlyphs`: cache actor world positions, glyph selection, textures and world-to-screen projection for 100 ms; continue drawing each UI frame and keep hover suppression live.
+- `ALifeFxArrows`: cache player/party world-to-screen projections and arrow state for 100 ms; continue drawing and hit/hover calculations each UI frame.
+- `ALifeFx`: check screen dimensions at most twice per second instead of crossing the Java bridge on every frame.
+
+The 100 ms cache intentionally trades at most 100 ms of marker-position freshness for fewer repeated shell lookups and Java projection calls. It does not throttle NPC AI, combat, threat detection, or movement. Lua 5.1 CI and in-game UI interaction tests are required before merge. No save or installed Workshop files are changed by these source edits.
