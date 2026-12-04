@@ -46,7 +46,7 @@ F.paint(layer, 1016)
 assert(builds == 1, "unchanged view must reuse cached layout")
 assert(#draws == 2, "cached lines still draw every frame")
 
-view.zage = 4000
+view.zage = 5500
 draws = {}
 F.paint(layer, 1032)
 assert(builds == 1, "age-only update must not rebuild text layout")
