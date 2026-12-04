@@ -87,9 +87,42 @@ function F.paint(layer, now)
     if v == nil then return end
     local extra = 0
     if ALifeSide.mpClient and ALifeSide.mpClient() then extra = now - F.viewAt end
-    local row = { zb = v.zb, zout = v.zout, zage = (tonumber(v.zage) or 0) + extra, pb = v.pb, pwho = v.pwho }
-    local lines = F.lines(row, K.num("fightStripFade", 5) * 1000)
+    local fadeMs = K.num("fightStripFade", 5) * 1000
+    local zage = (tonumber(v.zage) or 0) + extra
+
+    -- F.poll() intentionally keeps the same view table for many rendered frames.
+    -- Rebuilding F.lines() every frame was allocating an output table + line tables and
+    -- rerunning string.gsub for an unchanged people-fight label. Cache the text/tone
+    -- until the actual view fields or fade setting change; only the zombie-fight alpha
+    -- is time-dependent and is updated as a scalar below.
+    local cache = F.paintCache
+    if cache == nil or cache.view ~= v or cache.pb ~= v.pb or cache.pwho ~= v.pwho
+            or cache.zb ~= v.zb or cache.zout ~= v.zout or cache.fadeMs ~= fadeMs then
+        local row = { zb = v.zb, zout = v.zout, zage = tonumber(v.zage) or 0, pb = v.pb, pwho = v.pwho }
+        local built = F.lines(row, fadeMs)
+        cache = { view = v, pb = v.pb, pwho = v.pwho, zb = v.zb, zout = v.zout, fadeMs = fadeMs, lines = {} }
+        for i = 1, #built do
+            cache.lines[i] = { text = built[i].text, tone = built[i].tone, zombie = built[i].tone == (ZED[v.zb] and ZED[v.zb][2]) and v.zb ~= nil }
+        end
+        F.paintCache = cache
+    end
+    local lines = cache.lines
     if #lines == 0 then return end
+    for i = 1, #lines do
+        local l = lines[i]
+        if l.zombie then
+            local alpha = 1
+            if zage >= fadeMs then
+                alpha = 0
+            elseif zage > fadeMs * 0.5 then
+                alpha = 1 - (zage - fadeMs * 0.5) / (fadeMs * 0.5)
+            end
+            l.alpha = math.max(0, math.min(1, alpha))
+        else
+            l.alpha = 1
+        end
+    end
+
     -- The strip now draws text only, so measuring every label's width has no consumer.
     -- Keep font height cached for the same vertical line spacing without per-frame width
     -- bridge calls or a bounded string-width cache.
@@ -97,7 +130,8 @@ function F.paint(layer, now)
     local fh = F.fontHeight
     local centreX = layer.width / 2
     local y = math.floor(layer.height * 0.07)
-    for _, l in ipairs(lines) do
+    for i = 1, #lines do
+        local l = lines[i]
         local c = COL[l.tone] or COL.gold
         layer:drawTextCentre(l.text, centreX, y + 4, c[1], c[2], c[3], l.alpha, UIFont.Medium)
         y = y + fh + 14
