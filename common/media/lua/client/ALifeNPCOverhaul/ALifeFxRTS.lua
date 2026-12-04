@@ -25,6 +25,7 @@ K.setting("rtsResidentMin", 20, "RTS orders: people at camp hold a spot this lon
 
 X.sel = X.sel or {}       -- uid -> true
 X.selN = X.selN or 0
+X.drawCache, X.drawCacheAt = X.drawCache or nil, X.drawCacheAt or -1e12
 X.drag = nil              -- { x0, y0, x1, y1 } screen
 X.DRAG_PX = 6
 
@@ -99,6 +100,7 @@ function X.select(uid, on)
         local sh = shellOf(uid)
         if sh then pcall(function() sh:setOutlineHighlight(false) end) end
     end
+    if (on and X.sel[uid]) or (not on) then X.drawCache = nil end
     return true
 end
 function X.clear()
@@ -224,22 +226,35 @@ function X.paint(layer, now)
     local pn = 0
     pcall(function() pn = p:getPlayerNum() end)
     local outline = K.on("rtsOutline")
-    for _, r in ipairs(X.rows) do
-        local uid = tostring(r.uid)
-        if X.sel[uid] then
-            local x, y, z, sh = X.posOf(r)
-            if x then
-                if sh and outline then pcall(function() sh:setOutlineHighlight(true); sh:setOutlineHighlightCol(0.47, 0.67, 0.75, 1) end)
-                elseif sh then pcall(function() sh:setOutlineHighlight(false) end) end
-                if type(addAreaHighlightForPlayer) == "function" then
-                    pcall(addAreaHighlightForPlayer, pn, math.floor(x), math.floor(y), math.floor(x) + 1, math.floor(y) + 1, math.floor(z), 0.47, 0.67, 0.75, 0.55)
-                end
-                local sx, sy, zoom = K.toScreen(x, y, z, pn)
-                if sx then
+    -- Selected actors move continuously, but resolving shells and projecting every selected
+    -- actor on every render frame is redundant. Refresh draw inputs at 10 Hz; keep highlights
+    -- and text drawing live each frame so the selection remains visible and interactive.
+    if X.drawCache == nil or now - X.drawCacheAt >= 100 then
+        X.drawCacheAt = now
+        local cache = {}
+        for _, r in ipairs(X.rows) do
+            local uid = tostring(r.uid)
+            if X.sel[uid] then
+                local x, y, z, sh = X.posOf(r)
+                if x then
+                    local sx, sy, zoom = K.toScreen(x, y, z, pn)
                     local name = string.match(tostring(r.name or ""), "^(%S+)") or ""
-                    layer:drawTextCentre(name, sx, sy - 150 / (zoom or 1), 0.6, 0.8, 0.9, 0.95, UIFont.Small)
+                    cache[#cache + 1] = { x = x, y = y, z = z, shell = sh, sx = sx, sy = sy, zoom = zoom, name = name }
                 end
             end
+        end
+        X.drawCache = cache
+    end
+    for _, item in ipairs(X.drawCache or {}) do
+        local sh = item.shell
+        if sh and outline then pcall(function() sh:setOutlineHighlight(true); sh:setOutlineHighlightCol(0.47, 0.67, 0.75, 1) end)
+        elseif sh then pcall(function() sh:setOutlineHighlight(false) end) end
+        if type(addAreaHighlightForPlayer) == "function" then
+            pcall(addAreaHighlightForPlayer, pn, math.floor(item.x), math.floor(item.y), math.floor(item.x) + 1,
+                math.floor(item.y) + 1, math.floor(item.z), 0.47, 0.67, 0.75, 0.55)
+        end
+        if item.sx then
+            layer:drawTextCentre(item.name, item.sx, item.sy - 150 / (item.zoom or 1), 0.6, 0.8, 0.9, 0.95, UIFont.Small)
         end
     end
     -- where the last order went (a short floor mark)
