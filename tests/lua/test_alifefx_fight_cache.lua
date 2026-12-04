@@ -65,12 +65,12 @@ assert(draws[1].text == "Rae is falling back", "updated person line text")
 -- the same row can become active again when a new fight refreshes zage.
 view = { pb = "winning", pwho = "Rae", zb = "pressed", zout = nil, zage = 6000 }
 draws = {}
-F.paint(layer, 1064)
+F.paint(layer, 1600)
 assert(builds == 3, "new view should build a fresh cache")
 assert(#draws == 2 and draws[2].alpha == 0, "expired cached zombie line remains invisible")
 view.zage = 100
 draws = {}
-F.paint(layer, 1080)
+F.paint(layer, 1616)
 assert(builds == 3, "age refresh must reuse cached text")
 assert(#draws == 2 and draws[2].alpha == 1, "refreshed fight must become visible again")
 
