@@ -98,7 +98,7 @@ function F.paint(layer, now)
     local cache = F.paintCache
     if cache == nil or cache.view ~= v or cache.pb ~= v.pb or cache.pwho ~= v.pwho
             or cache.zb ~= v.zb or cache.zout ~= v.zout or cache.fadeMs ~= fadeMs then
-        local row = { zb = v.zb, zout = v.zout, zage = tonumber(v.zage) or 0, pb = v.pb, pwho = v.pwho }
+        local row = { zb = v.zb, zout = v.zout, zage = 0, pb = v.pb, pwho = v.pwho }
         local built = F.lines(row, fadeMs)
         local hasPeopleLine = v.pb ~= nil and v.pb ~= "" and PPL[v.pb] ~= nil
         local zombieLineIndex = hasPeopleLine and 2 or 1
