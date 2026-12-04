@@ -113,8 +113,9 @@ function F.paint(layer, now)
         local x = math.floor((sw - w) / 2)
         local c = COL[l.tone] or COL.gold
         layer:drawRect(x, y, w, fh + 8, 0.72 * l.alpha, 0.07, 0.065, 0.06)
+        -- Keep the background and coloured underline. The former left-edge accent
+        -- was purely decorative and cost one additional Java UI draw call per line.
         layer:drawRect(x, y + fh + 6, w, 2, 0.9 * l.alpha, c[1], c[2], c[3])
-        layer:drawRect(x, y, 3, fh + 8, 0.9 * l.alpha, c[1], c[2], c[3])
         layer:drawTextCentre(l.text, x + w / 2, y + 4, c[1], c[2], c[3], l.alpha, UIFont.Medium)
         y = y + fh + 14
     end
