@@ -105,3 +105,11 @@ This is actionable evidence for the client overlay, not proof of the 1,000–3,0
 The 100 ms cache intentionally trades at most 100 ms of marker-position freshness for fewer repeated shell lookups and Java projection calls. It does not throttle NPC AI, combat, threat detection, or movement. Lua 5.1 CI and in-game UI interaction tests are required before merge. No save or installed Workshop files are changed by these source edits.
 
 - `ALifeFxRTS`: cache selected NPC shell positions and world-to-screen projections for 100 ms; continue drawing the selected-area highlight and name text every UI frame. Selection changes invalidate the cache immediately.
+
+## 2026-12-04 follow-up: fight-strip text metric cache
+
+- The latest painter capture repeatedly attributes about 32–49 ms per frame to `fightStrip`, making it the dominant measured painter in that capture.
+- `ALifeFxFight.paint` now reuses the TextManager reference, Medium-font height, and measured label widths. Widths are cached by rendered label, with a bounded 128-entry cache that resets when full.
+- Fight state polling, fade age/alpha, draw calls, layout position, and per-frame visual updates are unchanged. No NPC AI, combat, movement, detection, or save data is changed.
+- This removes repeated font-height and string-width measurement bridge calls for stable labels. It is a narrow source-level optimization; its frame-time benefit is not yet measured and must not be described as a verified fix.
+- Validation still required: Lua 5.1 CI for this follow-up, B42.22.2 UI runtime test (fight start/end, multiple lines, fade, screen resize), and same-scene before/after Rukx capture. The horde benchmark remains outstanding.
