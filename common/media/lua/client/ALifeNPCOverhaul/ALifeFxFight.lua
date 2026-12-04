@@ -90,32 +90,16 @@ function F.paint(layer, now)
     local row = { zb = v.zb, zout = v.zout, zage = (tonumber(v.zage) or 0) + extra, pb = v.pb, pwho = v.pwho }
     local lines = F.lines(row, K.num("fightStripFade", 5) * 1000)
     if #lines == 0 then return end
-    -- Text metrics are invariant for a given line and font. Avoid crossing the Java
-    -- TextManager bridge and measuring the same fight label on every rendered frame.
-    F.textManager = F.textManager or getTextManager()
-    F.widthCache = F.widthCache or {}
-    F.widthCacheCount = F.widthCacheCount or 0
-    if F.fontHeight == nil then F.fontHeight = F.textManager:getFontHeight(UIFont.Medium) end
-    local tm, fh = F.textManager, F.fontHeight
-    local sw = layer.width
+    -- The strip now draws text only, so measuring every label's width has no consumer.
+    -- Keep font height cached for the same vertical line spacing without per-frame width
+    -- bridge calls or a bounded string-width cache.
+    if F.fontHeight == nil then F.fontHeight = getTextManager():getFontHeight(UIFont.Medium) end
+    local fh = F.fontHeight
+    local centreX = layer.width / 2
     local y = math.floor(layer.height * 0.07)
     for _, l in ipairs(lines) do
-        local tw = F.widthCache[l.text]
-        if tw == nil then
-            tw = tm:MeasureStringX(UIFont.Medium, l.text)
-            if F.widthCacheCount >= 128 then
-                F.widthCache, F.widthCacheCount = {}, 0
-            end
-            F.widthCache[l.text] = tw
-            F.widthCacheCount = F.widthCacheCount + 1
-        end
-        local w = tw + 48
-        local x = math.floor((sw - w) / 2)
         local c = COL[l.tone] or COL.gold
-        -- The fight strip is informational, not an interactive panel. Drawing two
-        -- translucent rectangles per line adds Java UI calls every rendered frame;
-        -- keep the same live text, position, tone and fade with a single text draw.
-        layer:drawTextCentre(l.text, x + w / 2, y + 4, c[1], c[2], c[3], l.alpha, UIFont.Medium)
+        layer:drawTextCentre(l.text, centreX, y + 4, c[1], c[2], c[3], l.alpha, UIFont.Medium)
         y = y + fh + 14
     end
 end
