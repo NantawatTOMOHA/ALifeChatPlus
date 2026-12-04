@@ -83,47 +83,63 @@ local function arrow(layer, x, y, dx, dy, c, a)
     layer:drawPolygon(nil, tipX, tipY, lx, ly, mx, my, rx, ry, c[1], c[2], c[3], a)
 end
 
+-- Reuse world-to-screen projections for 100 ms. The arrows still redraw every frame and
+-- edge placement / mouse hover remain live, but repeated Java projection calls are removed.
+A.screenCache, A.screenAt, A.screenMode = A.screenCache or nil, A.screenAt or -1e12, A.screenMode
 function A.paint(layer, now)
     local mode = K.num("edgeArrows", 2)
-    if mode <= 0 then return end
-    local p = you()
-    if p == nil then return end
-    local pn, px, py, pz = 0, nil, nil, 0
-    pcall(function() pn = p:getPlayerNum(); px, py, pz = p:getX(), p:getY(), p:getZ() end)
-    if px == nil then return end
-    local sx, sy = K.toScreen(px, py, pz, pn)
-    if sx == nil then return end
+    if mode <= 0 then A.screenCache = nil; return end
+    if A.screenCache == nil or now - A.screenAt >= 100 or A.screenMode ~= mode then
+        A.screenAt, A.screenMode = now, mode
+        local cache = { rows = {} }
+        local p = you()
+        if p ~= nil then
+            local pn, px, py, pz = 0, nil, nil, 0
+            pcall(function() pn = p:getPlayerNum(); px, py, pz = p:getX(), p:getY(), p:getZ() end)
+            if px ~= nil then
+                cache.sx, cache.sy = K.toScreen(px, py, pz, pn)
+                cache.pz = pz
+                if cache.sx ~= nil then
+                    for _, r in ipairs(A.wanted(A.refresh(now), mode)) do
+                        if type(r) == "table" and tonumber(r.x) and tonumber(r.y) then
+                            local tx, ty = K.toScreen(r.x, r.y, tonumber(r.z) or 0, pn)
+                            if tx ~= nil then
+                                cache.rows[#cache.rows + 1] = {
+                                    row = r, tx = tx, ty = ty, state = A.state(r), z = tonumber(r.z) or 0
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        A.screenCache = cache
+    end
+    local cache = A.screenCache
+    if cache == nil or cache.sx == nil then return end
     local w, h = layer.width, layer.height
-    -- Reuse the cached party rows and filter in place below; A.wanted() would allocate a
-    -- fresh list every frame even when the overlay has nothing to show.
-    local list = A.refresh(now)
     local shown, max = 0, K.num("edgeArrowMax", 6)
     local mx, my = 0, 0
     pcall(function() mx, my = getMouseX(), getMouseY() end)
     local tm = getTextManager()
-    for _, r in ipairs(list) do
-        if type(r) == "table" and tonumber(r.x) and tonumber(r.y)
-                and (not r.atBase or (mode >= 2 and r.alarm)) then
-            if shown >= max then break end
-            local tx, ty = K.toScreen(r.x, r.y, tonumber(r.z) or 0, pn)
-            if tx ~= nil then
-                local x, y, dx, dy = A.edgePoint(sx, sy, tx, ty, w, h, 28)
-                if x ~= nil then
-                    shown = shown + 1
-                    local c = A.COL[A.state(r)] or A.COL.fine
-                    local a = (math.floor(tonumber(r.z) or 0) ~= math.floor(pz)) and 0.45 or 0.92
-                    arrow(layer, x, y, dx, dy, c, a)
-                    if (mx - x) ^ 2 + (my - y) ^ 2 < 22 * 22 then
-                        local text = tostring(r.name or "?")
-                        local act = r.activity or r.where
-                        if type(act) == "string" and act ~= "" then text = text .. ": " .. act end
-                        local tw = tm:MeasureStringX(UIFont.Small, text)
-                        local lx = math.max(4, math.min(w - tw - 12, x - tw / 2))
-                        local ly = y + (dy > 0 and -36 or 18)
-                        layer:drawRect(lx - 6, ly - 2, tw + 12, 20, 0.8, 0.07, 0.065, 0.06)
-                        layer:drawText(text, lx, ly, c[1], c[2], c[3], 1, UIFont.Small)
-                    end
-                end
+    for _, item in ipairs(cache.rows) do
+        if shown >= max then break end
+        local x, y, dx, dy = A.edgePoint(cache.sx, cache.sy, item.tx, item.ty, w, h, 28)
+        if x ~= nil then
+            shown = shown + 1
+            local r = item.row
+            local c = A.COL[item.state] or A.COL.fine
+            local a = (math.floor(item.z) ~= math.floor(cache.pz)) and 0.45 or 0.92
+            arrow(layer, x, y, dx, dy, c, a)
+            if (mx - x) ^ 2 + (my - y) ^ 2 < 22 * 22 then
+                local text = tostring(r.name or "?")
+                local act = r.activity or r.where
+                if type(act) == "string" and act ~= "" then text = text .. ": " .. act end
+                local tw = tm:MeasureStringX(UIFont.Small, text)
+                local lx = math.max(4, math.min(w - tw - 12, x - tw / 2))
+                local ly = y + (dy > 0 and -36 or 18)
+                layer:drawRect(lx - 6, ly - 2, tw + 12, 20, 0.8, 0.07, 0.065, 0.06)
+                layer:drawText(text, lx, ly, c[1], c[2], c[3], 1, UIFont.Small)
             end
         end
     end
