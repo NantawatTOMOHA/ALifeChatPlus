@@ -11,7 +11,18 @@ local function fn(t, k) return type(t) == "table" and type(t[k]) == "function" e
 local function log(msg) if M.log then M.log("partyhud: " .. tostring(msg)) end end
 local function now() return type(getTimestampMs) == "function" and getTimestampMs() or 0 end
 local function you() local p = nil; pcall(function() p = ALifeSide.you() end); return p end
-local function tr(k, en) if ALifeTr then return ALifeTr("IGUI_ALCP_" .. k, en) end return en end
+local TR_CACHE = {}
+local function tr(k, en)
+    local cached = TR_CACHE[k]
+    if cached ~= nil then return cached end
+    local value = en
+    if ALifeTr then
+        local ok, translated = pcall(ALifeTr, "IGUI_ALCP_" .. k, en)
+        if ok and translated ~= nil then value = translated end
+    end
+    TR_CACHE[k] = value
+    return value
+end
 
 -- settings (load time, so they survive a restart)
 local function setting(key, default)
@@ -27,12 +38,34 @@ setting("partyHud", true)          -- show the overlay while someone travels wit
 setting("partyHudHideSec", 6)      -- auto-hide: seconds after the mouse leaves before it tucks away
 setting("partyHudMaxRows", 8)      -- most cards shown at once
 
-local function pref(k, d) if fn(M, "uiPref") then local v = M.uiPref("phud." .. k, d); if v == nil then return d end return v end return d end
-local function setPref(k, v) if fn(M, "uiSet") then M.uiSet("phud." .. k, v) end end
+local PREF_CACHE = {}
+local PREF_CACHE_MS = 250
+local function pref(k, d)
+    local t = now()
+    local cached = PREF_CACHE[k]
+    if t > 0 and cached ~= nil and t >= cached.at and t - cached.at < PREF_CACHE_MS then
+        return cached.value
+    end
+    local value = d
+    if fn(M, "uiPref") then
+        local ok, result = pcall(M.uiPref, "phud." .. k, d)
+        if ok and result ~= nil then value = result end
+    end
+    if t > 0 then PREF_CACHE[k] = { at = t, value = value } end
+    return value
+end
+local function setPref(k, v)
+    if fn(M, "uiSet") then
+        M.uiSet("phud." .. k, v)
+        PREF_CACHE[k] = { at = now(), value = v }
+    end
+end
 
 -- pure helpers (testable without the screen)
 local H = {}
 M.partyHud = H
+H.pref = pref
+H.setPref = setPref
 -- needWord performs repeated status/translation work. The same row is queried by
 -- update() (auto-hide) and render() (the visible card); share its result briefly.
 -- Weak keys avoid retaining departed NPC row tables.
@@ -94,7 +127,29 @@ local C = {
     blue = { 0.45, 0.65, 0.90 }, sel = { 0.86, 0.72, 0.40 },
 }
 local function tone(t) return C[t or ""] or C.text end
-local function fontH(f) local h = 14; pcall(function() h = getTextManager():getFontHeight(f) end); return h end
+local FONT_HEIGHT_CACHE = {}
+local function fontH(f)
+    local key = tostring(f)
+    local cached = FONT_HEIGHT_CACHE[key]
+    if cached ~= nil then return cached end
+    local h = 14
+    pcall(function() h = getTextManager():getFontHeight(f) end)
+    FONT_HEIGHT_CACHE[key] = h
+    return h
+end
+local function partyCap(self)
+    local t = now()
+    if t > 0 and self.partyCapAt and t >= self.partyCapAt and t - self.partyCapAt < 250 then
+        return self.partyCap
+    end
+    local cap = tonumber(M.settings and M.settings.partyCap) or 6
+    if fn(M, "partyCapNow") then
+        local ok, value = pcall(M.partyCapNow, you())
+        if ok and tonumber(value) then cap = tonumber(value) end
+    end
+    if t > 0 then self.partyCap, self.partyCapAt = cap, t end
+    return cap
+end
 -- Text measurement crosses the Lua/Java UI boundary. HUD labels repeat every frame,
 -- so retain measured widths for the current session instead of measuring identical strings
 -- on every render. Bound the cache to avoid growth from changing NPC-generated text.
@@ -188,14 +243,16 @@ end
 local function rect(self, x, y, w, h, a, c) self:drawRect(x, y, w, h, a, c[1], c[2], c[3]) end
 local function edge(self, x, y, w, h, a, c) self:drawRectBorder(x, y, w, h, a, c[1], c[2], c[3]) end
 local function txt(self, s, x, y, c, a, f) self:drawText(tostring(s), x, y, c[1], c[2], c[3], a, f) end
-function P:button(id, label, x, y, w, enabled, lit)
+function P:button(id, label, x, y, w, enabled, lit, mouseX, mouseY, buttonFontH)
     local a = self.fade
-    local mx, my = self:getMouseX(), self:getMouseY()
+    local mx, my = mouseX, mouseY
+    if mx == nil or my == nil then mx, my = self:getMouseX(), self:getMouseY() end
     local over = enabled and mx >= x and mx < x + w and my >= y and my < y + BTN
     rect(self, x, y, w, BTN, (over and 0.55 or 0.35) * a, lit and C.gold or (over and C.edge or { 0.18, 0.18, 0.2 }))
     edge(self, x, y, w, BTN, 0.8 * a, enabled and C.edge or { 0.3, 0.3, 0.3 })
     local c = not enabled and C.dim or (lit and C.bg or C.text)
-    self:drawTextCentre(label, x + w / 2, y + (BTN - fontH(self.small)) / 2, c[1], c[2], c[3], a, self.small)
+    local fh = buttonFontH or fontH(self.small)
+    self:drawTextCentre(label, x + w / 2, y + (BTN - fh) / 2, c[1], c[2], c[3], a, self.small)
     if enabled then self.hits[#self.hits + 1] = { x = x, y = y, w = w, h = BTN, id = id } end
 end
 function P:prerender()
@@ -209,17 +266,21 @@ end
 function P:render()
     if self.empty then return end
     local a = self.fade
-    local cap = (fn(M, "partyCapNow") and select(2, pcall(M.partyCapNow, you()))) or tonumber(M.settings.partyCap) or 6
+    -- Mouse position and font metrics are shared by every button in this frame.
+    -- Avoid repeating Lua/Java UI calls once for each of the twelve buttons.
+    local mouseX, mouseY = self:getMouseX(), self:getMouseY()
+    local buttonFontH = fontH(self.small)
+    local cap = partyCap(self)
     txt(self, tr("HudParty", "PARTY") .. "  " .. #self.rows .. " / " .. tostring(cap), 8, 4, C.gold, a, self.font)
     -- header toggles: auto-hide, collapse buttons, close
     local hb = BTN
     local bx = self.width - 3 * (hb + 2) - 4
-    self:button("autohide", "A", bx, (HEAD - BTN) / 2, hb, true, pref("autoHide", false)); bx = bx + hb + 2
-    self:button("collapse", pref("collapsed", false) and "+" or "-", bx, (HEAD - BTN) / 2, hb, true, false); bx = bx + hb + 2
-    self:button("close", "x", bx, (HEAD - BTN) / 2, hb, true, false)
+    self:button("autohide", "A", bx, (HEAD - BTN) / 2, hb, true, pref("autoHide", false), mouseX, mouseY, buttonFontH); bx = bx + hb + 2
+    self:button("collapse", pref("collapsed", false) and "+" or "-", bx, (HEAD - BTN) / 2, hb, true, false, mouseX, mouseY, buttonFontH); bx = bx + hb + 2
+    self:button("close", "x", bx, (HEAD - BTN) / 2, hb, true, false, mouseX, mouseY, buttonFontH)
     self.hits[#self.hits + 1] = { x = 0, y = 0, w = self.width - 3 * (hb + 2) - 6, h = HEAD, id = "drag" }
     if not self.open then return end
-    local fh = fontH(self.small)
+    local fh = buttonFontH
     local y = HEAD + 3
     for _, d in ipairs(self.rows) do
         local isSel = tostring(d.uid) == tostring(self.sel)
@@ -258,10 +319,10 @@ function P:render()
     local bw = math.floor((self.width - 8 - 2 * 5) / 3)
     for i, b in ipairs(PERSON) do
         local col, rowN = (i - 1) % 3, math.floor((i - 1) / 3)
-        self:button(b[2], tr("Hud_" .. b[2], b[1]), 4 + col * (bw + 5), y + rowN * (BTN + 3), bw, sel ~= nil, false)
+        self:button(b[2], tr("Hud_" .. b[2], b[1]), 4 + col * (bw + 5), y + rowN * (BTN + 3), bw, sel ~= nil, false, mouseX, mouseY, buttonFontH)
     end
     y = y + 2 * (BTN + 3) + 1
-    for i, b in ipairs(GROUP) do self:button(b[2], tr("Hud_" .. b[2], b[1]), 4 + (i - 1) * (bw + 5), y, bw, true, false) end
+    for i, b in ipairs(GROUP) do self:button(b[2], tr("Hud_" .. b[2], b[1]), 4 + (i - 1) * (bw + 5), y, bw, true, false, mouseX, mouseY, buttonFontH) end
     y = y + BTN + 2
     if self.status then txt(self, self.status, 6, y, C.dim, a * 0.9, self.small) end
     -- resize grip (bottom right): drag to change the width
