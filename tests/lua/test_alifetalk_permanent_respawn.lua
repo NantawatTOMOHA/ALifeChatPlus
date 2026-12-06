@@ -7,7 +7,7 @@ getTimestampMs = function()
     return clock
 end
 
-local spawnRequests = 0
+local spawnRequests, registryPeekCalls = 0, 0
 local player = {
     getX = function() return 0 end,
     getY = function() return 0 end,
@@ -30,7 +30,11 @@ ModData = {
 }
 ProjectALife = {
     ActorRegistry = {
-        order = {},
+        order = { "live-nearby" },
+        peek = function()
+            registryPeekCalls = registryPeekCalls + 1
+            return { lifecycle = "active", worldPosition = { x = 0, y = 0, z = 0 } }
+        end,
         read = function() return nil end,
     },
     SpawnService = {
@@ -70,6 +74,8 @@ local tick = callbacks[2]
 local before = spawnRequests
 tick()
 local firstSlice = spawnRequests - before
+assert(registryPeekCalls > 0,
+    "heavy registry discovery must make progress with a millisecond-resolution clock")
 assert(firstSlice > 0 and firstSlice <= 2,
     "respawn sweep must process a small time-bounded slice; got " .. tostring(firstSlice))
 assert(spawnRequests < 10, "first callback must not process the complete stored-NPC table")
