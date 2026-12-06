@@ -45,3 +45,5 @@ jobs:
         run: lua5.1 tests/lua/test_alifepartyhud_cache.lua
       - name: Run PermanentNPC respawn slice regression tests
         run: lua5.1 tests/lua/test_alifetalk_permanent_respawn.lua
+      - name: Run ambient horde spatial-cell parity regression tests
+        run: lua5.1 tests/lua/test_alifellmtalk_events_spatial_cells.lua
