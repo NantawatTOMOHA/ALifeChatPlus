@@ -41,6 +41,51 @@ M.evNextScan = 0
 M.metrics.events, M.metrics.deaths = 0, 0
 
 local function dist2(ax, ay, bx, by) return (ax - bx) ^ 2 + (ay - by) ^ 2 end
+
+-- Count ambient zombies near the player without rescanning every body in the cell.
+-- The Perception spatial cells are a broadphase only; keep the exact 30-tile distance,
+-- alive check, and ALifeChatPlus-owned-NPC exclusion unchanged.
+function M.ev.nearbyZombieCount(snapshot, perception, cell, px, py, pz)
+    local zombies, zx, zy = 0, 0, 0
+    local function add(body, x, y)
+        if body == nil or type(x) ~= "number" or type(y) ~= "number"
+                or dist2(x, y, px, py) > 30 * 30 then return end
+        local alive = true
+        pcall(function() alive = not body:isDead() end)
+        if alive and M.uidOf(body) == nil then
+            zombies, zx, zy = zombies + 1, zx + x, zy + y
+        end
+    end
+
+    if type(snapshot) == "table" and type(snapshot.bodies) == "table"
+            and fn(perception, "cellOrder") then
+        local ok, order = pcall(perception.cellOrder, snapshot, px, py, pz, 30)
+        if ok and type(order) == "table" then
+            -- An empty order is a valid empty spatial result; do not fall back to a full scan.
+            for _, entry in ipairs(order) do
+                local indices = type(entry) == "table" and entry.indices or nil
+                for _, index in ipairs(type(indices) == "table" and indices or {}) do
+                    local sampled = snapshot.bodies[index]
+                    if type(sampled) == "table" then add(sampled.body, sampled.x, sampled.y) end
+                end
+            end
+            return zombies, zx, zy, true
+        end
+    end
+
+    -- Compatibility fallback for older/disabled/invalid Perception spatial indexes.
+    pcall(function()
+        local list = cell ~= nil and cell:getZombieList() or nil
+        for i = 0, list:size() - 1 do
+            local body = list:get(i)
+            local x, y = body:getX(), body:getY()
+            if dist2(x, y, px, py) <= 30 * 30 and not body:isDead() and M.uidOf(body) == nil then
+                zombies, zx, zy = zombies + 1, zx + x, zy + y
+            end
+        end
+    end)
+    return zombies, zx, zy, false
+end
 local function pos(o)
     if o == nil then return nil end
     local x, y, z = nil, nil, nil
@@ -130,41 +175,15 @@ function M.scanEventsFor(now)
             if sq ~= nil then squareFinds(sq, out) end
         end
     end
-    local zombies, zx, zy = 0, 0, 0
-    -- Reuse ProjectALife's 200 ms zombie snapshot when available. The old path made a second
-    -- full Java getZombieList() pass and queried position/UID for every loaded zombie.
+    -- Reuse the 200 ms Perception snapshot and its spatial cells. If the index is
+    -- unavailable or invalid, retain the original cell:getZombieList() fallback.
     local perception = pa.Perception
-    local snapshot, usedSnapshot = nil, false
+    local snapshot = nil
     if fn(perception, "snapshotFor") then
         local ok, result = pcall(perception.snapshotFor, now)
-        if ok and type(result) == "table" and type(result.bodies) == "table" then
-            snapshot, usedSnapshot = result, true
-        end
+        if ok and type(result) == "table" and type(result.bodies) == "table" then snapshot = result end
     end
-    if usedSnapshot then
-        for _, sampled in ipairs(snapshot.bodies) do
-            local z, x, y = sampled.body, sampled.x, sampled.y
-            if z ~= nil and type(x) == "number" and type(y) == "number"
-                    and dist2(x, y, px, py) <= 30 * 30 then
-                local alive = true
-                pcall(function() alive = not z:isDead() end)
-                if alive and M.uidOf(z) == nil then
-                    zombies, zx, zy = zombies + 1, zx + x, zy + y
-                end
-            end
-        end
-    else
-        pcall(function()
-            local list = cell:getZombieList()
-            for i = 0, list:size() - 1 do
-                local z = list:get(i)
-                local x, y = z:getX(), z:getY()
-                if dist2(x, y, px, py) <= 30 * 30 and not z:isDead() and M.uidOf(z) == nil then
-                    zombies, zx, zy = zombies + 1, zx + x, zy + y
-                end
-            end
-        end)
-    end
+    local zombies, zx, zy = M.ev.nearbyZombieCount(snapshot, perception, cell, px, py, pz)
     local finds = {}
     local function sqPos(sq) local x, y, z = nil, nil, nil; pcall(function() x, y, z = sq:getX(), sq:getY(), sq:getZ() end); return x, y, z end
     if out.fire then
