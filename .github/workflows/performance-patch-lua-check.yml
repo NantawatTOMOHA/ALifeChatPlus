@@ -43,3 +43,5 @@ jobs:
         run: lua5.1 tests/lua/test_alifefx_fight_cache.lua
       - name: Run Party HUD need-state cache regression tests
         run: lua5.1 tests/lua/test_alifepartyhud_cache.lua
+      - name: Run PermanentNPC respawn slice regression tests
+        run: lua5.1 tests/lua/test_alifetalk_permanent_respawn.lua
