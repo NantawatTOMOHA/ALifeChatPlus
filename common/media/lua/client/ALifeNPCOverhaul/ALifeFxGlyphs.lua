@@ -91,33 +91,52 @@ local function posOf(r)
     return nil
 end
 
+-- World positions and Java world-to-screen projections are stable enough to reuse for 100 ms.
+-- Keep drawing every UI frame and keep hover suppression live; only refresh the expensive inputs at 10 Hz.
+G.screenCache, G.screenAt, G.screenMode, G.screenRange = G.screenCache or nil, G.screenAt or -1e12, G.screenMode, G.screenRange
 function G.paint(layer, now)
     local mode = K.num("headGlyphs", 2)
-    if mode <= 0 then return end
-    local p = you()
-    if p == nil then return end
-    local pn, px, py = 0, nil, nil
-    pcall(function() pn = p:getPlayerNum(); px, py = p:getX(), p:getY() end)
-    if px == nil then return end
+    if mode <= 0 then G.screenCache = nil; return end
     local range = K.num("headGlyphRange", 25)
+    if G.screenCache == nil or now - G.screenAt >= 100 or G.screenMode ~= mode or G.screenRange ~= range then
+        G.screenAt, G.screenMode, G.screenRange = now, mode, range
+        local cache = {}
+        local p = you()
+        if p ~= nil then
+            local pn, px, py = 0, nil, nil
+            pcall(function() pn = p:getPlayerNum(); px, py = p:getX(), p:getY() end)
+            if px ~= nil then
+                for _, r in ipairs(rows(now)) do
+                    if type(r) == "table" and (not r.atBase or mode >= 2) then
+                        local kind = G.pick(r)
+                        if kind ~= nil then
+                            local x, y, z = posOf(r)
+                            if x ~= nil and (x - px) ^ 2 + (y - py) ^ 2 <= range * range then
+                                local sx, sy, zoom = K.toScreen(x, y, z, pn)
+                                local tex = K.texAny(G.ICONS[kind])
+                                if sx ~= nil and tex ~= nil then
+                                    cache[#cache + 1] = { uid = tostring(r.uid), sx = sx, sy = sy, zoom = zoom, tex = tex }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        G.screenCache = cache
+    end
     local head = 120
     local U = ALifeCues
     if type(U) == "table" and type(U.DEFAULTS) == "table" and tonumber(U.DEFAULTS.hoverHeadPx) then head = tonumber(U.DEFAULTS.hoverHeadPx) end
     local size = 20
-    for _, r in ipairs(G.wanted(rows(now), mode)) do
-        local kind = G.pick(r)
-        if kind ~= nil and not hoverOn(tostring(r.uid)) then
-            local x, y, z = posOf(r)
-            if x ~= nil and (x - px) ^ 2 + (y - py) ^ 2 <= range * range then
-                local sx, sy, zoom = K.toScreen(x, y, z, pn)
-                local tex = K.texAny(G.ICONS[kind])
-                if sx ~= nil and tex ~= nil and sx > -size and sy > -size and sx < layer.width + size and sy < layer.height + size then
-                    local s = math.max(12, math.floor(size / math.max(0.5, zoom or 1)))
-                    local gy = sy - head / (zoom or 1) - s - 2
-                    layer:drawRect(sx - s / 2 - 2, gy - 2, s + 4, s + 4, 0.55, 0.05, 0.05, 0.05)
-                    layer:drawTextureScaledAspect(tex, sx - s / 2, gy, s, s, 0.95, 1, 1, 1)
-                end
-            end
+    for _, item in ipairs(G.screenCache or {}) do
+        if not hoverOn(item.uid) and item.sx > -size and item.sy > -size
+                and item.sx < layer.width + size and item.sy < layer.height + size then
+            local s = math.max(12, math.floor(size / math.max(0.5, item.zoom or 1)))
+            local gy = item.sy - head / (item.zoom or 1) - s - 2
+            -- The glyph texture is sufficient to communicate the state. Avoid an
+            -- additional translucent rectangle (one Java UI draw call) per glyph/frame.
+            layer:drawTextureScaledAspect(item.tex, item.sx - s / 2, gy, s, s, 0.95, 1, 1, 1)
         end
     end
 end

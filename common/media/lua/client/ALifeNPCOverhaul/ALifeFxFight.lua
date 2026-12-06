@@ -50,16 +50,24 @@ end
 
 -- client poll: often while something is up or someone is with you, rarely otherwise
 F.view, F.askAt, F.viewAt = nil, -1e12, -1e12
-local function partyUp()
+F.partyAt, F.partyPresent = -1e12, false
+local function partyUp(now)
+    -- This is only a poll-rate hint. The old code rebuilt/read partyRows on EVERY UI frame.
+    -- Cache the answer for one second; fight state itself is still polled at 500 ms when busy.
+    if now - F.partyAt < 1000 then return F.partyPresent end
+    F.partyAt = now
     local M = ALifeLLMTalk
     local get = type(M) == "table" and (M.partyRows or M.partyData) or nil
-    if type(get) ~= "function" then return false end
-    local ok, rows = pcall(get, ALifeSide.you())
-    return ok and type(rows) == "table" and #rows > 0
+    if type(get) ~= "function" then F.partyPresent = false; return false end
+    local player = nil
+    pcall(function() player = ALifeSide.you() end)
+    local ok, rows = pcall(get, player)
+    F.partyPresent = ok and type(rows) == "table" and #rows > 0
+    return F.partyPresent
 end
 function F.poll(now)
     local busy = F.view ~= nil and ((F.view.zb or "") ~= "" or (F.view.pb or "") ~= "")
-    local gap = (busy or partyUp()) and 500 or 3000
+    local gap = (busy or partyUp(now)) and 500 or 3000
     if now - F.askAt < gap then return F.view end
     F.askAt = now
     local R = ALifeRemote
@@ -79,16 +87,59 @@ function F.paint(layer, now)
     if v == nil then return end
     local extra = 0
     if ALifeSide.mpClient and ALifeSide.mpClient() then extra = now - F.viewAt end
-    local row = { zb = v.zb, zout = v.zout, zage = (tonumber(v.zage) or 0) + extra, pb = v.pb, pwho = v.pwho }
-    local lines = F.lines(row, K.num("fightStripFade", 5) * 1000)
+    local fadeMs = K.num("fightStripFade", 5) * 1000
+    local zage = (tonumber(v.zage) or 0) + extra
+
+    -- F.poll() intentionally keeps the same view table for many rendered frames.
+    -- Rebuilding F.lines() every frame was allocating an output table + line tables and
+    -- rerunning string.gsub for an unchanged people-fight label. Cache the text/tone
+    -- until the actual view fields or fade setting change; only the zombie-fight alpha
+    -- is time-dependent and is updated as a scalar below.
+    local cache = F.paintCache
+    if cache == nil or cache.layoutVersion ~= 2 or cache.view ~= v or cache.pb ~= v.pb or cache.pwho ~= v.pwho
+            or cache.zb ~= v.zb or cache.zout ~= v.zout or cache.fadeMs ~= fadeMs then
+        local row = { zb = v.zb, zout = v.zout, zage = 0, pb = v.pb, pwho = v.pwho }
+        local built = F.lines(row, fadeMs)
+        local hasPeopleLine = v.pb ~= nil and v.pb ~= "" and PPL[v.pb] ~= nil
+        local zombieLineIndex = hasPeopleLine and 2 or 1
+        local tm = getTextManager()
+        if F.fontHeight == nil then F.fontHeight = tm:getFontHeight(UIFont.Medium) end
+        cache = { layoutVersion = 2, view = v, pb = v.pb, pwho = v.pwho, zb = v.zb, zout = v.zout, fadeMs = fadeMs, lines = {} }
+        for i = 1, #built do
+            local line = built[i]
+            -- Measure only when the cached label changes; retain the original strip geometry.
+            cache.lines[i] = {
+                text = line.text,
+                tone = line.tone,
+                width = tm:MeasureStringX(UIFont.Medium, line.text),
+                zombie = i == zombieLineIndex and v.zb ~= nil and ZED[v.zb] ~= nil,
+            }
+        end
+        F.paintCache = cache
+    end
+    local lines = cache.lines
     if #lines == 0 then return end
-    local tm = getTextManager()
-    local fh = tm:getFontHeight(UIFont.Medium)
+    for i = 1, #lines do
+        local l = lines[i]
+        if l.zombie then
+            local alpha = 1
+            if zage >= fadeMs then
+                alpha = 0
+            elseif zage > fadeMs * 0.5 then
+                alpha = 1 - (zage - fadeMs * 0.5) / (fadeMs * 0.5)
+            end
+            l.alpha = math.max(0, math.min(1, alpha))
+        else
+            l.alpha = 1
+        end
+    end
+
+    local fh = F.fontHeight
     local sw = layer.width
     local y = math.floor(layer.height * 0.07)
-    for _, l in ipairs(lines) do
-        local tw = tm:MeasureStringX(UIFont.Medium, l.text)
-        local w = tw + 48
+    for i = 1, #lines do
+        local l = lines[i]
+        local w = l.width + 48
         local x = math.floor((sw - w) / 2)
         local c = COL[l.tone] or COL.gold
         layer:drawRect(x, y, w, fh + 8, 0.72 * l.alpha, 0.07, 0.065, 0.06)
