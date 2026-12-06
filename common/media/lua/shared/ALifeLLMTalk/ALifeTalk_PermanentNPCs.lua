@@ -20,7 +20,9 @@ local Copies = {
     heavyScanMaxPerCall = 16,
     lastSaveMs = 0,
     saveIntervalMs = 5000,
+    respawnCheckMs = 2500,
     respawnBudgetPerCall = 16,
+    respawnBudgetMs = 2,
     respawnCursor = nil,
     respawnSeen = {},
     respawnPlayerX = nil,
@@ -403,9 +405,11 @@ local function respawnTick()
         end
     end
 
-    local maxItems = math.max(1, math.floor(tonumber(Copies.respawnBudgetPerCall) or 96))
+    local maxItems = math.max(1, math.floor(tonumber(Copies.respawnBudgetPerCall) or 16))
+    local started = nowMs()
+    local budgetMs = math.max(0.5, tonumber(Copies.respawnBudgetMs) or 2)
     local processed = 0
-    while processed < maxItems do
+    while processed < maxItems and nowMs() - started < budgetMs do
         local ok, uid, snap = pcall(next, d.npcs, Copies.respawnCursor)
         if not ok then
             -- Recover from a record being removed during a sweep; seen prevents duplicate work.
