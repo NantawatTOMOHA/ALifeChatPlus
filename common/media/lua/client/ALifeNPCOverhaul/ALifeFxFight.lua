@@ -102,9 +102,18 @@ function F.paint(layer, now)
         local built = F.lines(row, fadeMs)
         local hasPeopleLine = v.pb ~= nil and v.pb ~= "" and PPL[v.pb] ~= nil
         local zombieLineIndex = hasPeopleLine and 2 or 1
+        local tm = getTextManager()
+        if F.fontHeight == nil then F.fontHeight = tm:getFontHeight(UIFont.Medium) end
         cache = { view = v, pb = v.pb, pwho = v.pwho, zb = v.zb, zout = v.zout, fadeMs = fadeMs, lines = {} }
         for i = 1, #built do
-            cache.lines[i] = { text = built[i].text, tone = built[i].tone, zombie = i == zombieLineIndex and v.zb ~= nil and ZED[v.zb] ~= nil }
+            local line = built[i]
+            -- Measure only when the cached label changes; retain the original strip geometry.
+            cache.lines[i] = {
+                text = line.text,
+                tone = line.tone,
+                width = tm:MeasureStringX(UIFont.Medium, line.text),
+                zombie = i == zombieLineIndex and v.zb ~= nil and ZED[v.zb] ~= nil,
+            }
         end
         F.paintCache = cache
     end
@@ -125,17 +134,18 @@ function F.paint(layer, now)
         end
     end
 
-    -- The strip now draws text only, so measuring every label's width has no consumer.
-    -- Keep font height cached for the same vertical line spacing without per-frame width
-    -- bridge calls or a bounded string-width cache.
-    if F.fontHeight == nil then F.fontHeight = getTextManager():getFontHeight(UIFont.Medium) end
     local fh = F.fontHeight
-    local centreX = layer.width / 2
+    local sw = layer.width
     local y = math.floor(layer.height * 0.07)
     for i = 1, #lines do
         local l = lines[i]
+        local w = l.width + 48
+        local x = math.floor((sw - w) / 2)
         local c = COL[l.tone] or COL.gold
-        layer:drawTextCentre(l.text, centreX, y + 4, c[1], c[2], c[3], l.alpha, UIFont.Medium)
+        layer:drawRect(x, y, w, fh + 8, 0.72 * l.alpha, 0.07, 0.065, 0.06)
+        layer:drawRect(x, y + fh + 6, w, 2, 0.9 * l.alpha, c[1], c[2], c[3])
+        layer:drawRect(x, y, 3, fh + 8, 0.9 * l.alpha, c[1], c[2], c[3])
+        layer:drawTextCentre(l.text, x + w / 2, y + 4, c[1], c[2], c[3], l.alpha, UIFont.Medium)
         y = y + fh + 14
     end
 end
