@@ -96,7 +96,7 @@ function F.paint(layer, now)
     -- until the actual view fields or fade setting change; only the zombie-fight alpha
     -- is time-dependent and is updated as a scalar below.
     local cache = F.paintCache
-    if cache == nil or cache.view ~= v or cache.pb ~= v.pb or cache.pwho ~= v.pwho
+    if cache == nil or cache.layoutVersion ~= 2 or cache.view ~= v or cache.pb ~= v.pb or cache.pwho ~= v.pwho
             or cache.zb ~= v.zb or cache.zout ~= v.zout or cache.fadeMs ~= fadeMs then
         local row = { zb = v.zb, zout = v.zout, zage = 0, pb = v.pb, pwho = v.pwho }
         local built = F.lines(row, fadeMs)
@@ -104,7 +104,7 @@ function F.paint(layer, now)
         local zombieLineIndex = hasPeopleLine and 2 or 1
         local tm = getTextManager()
         if F.fontHeight == nil then F.fontHeight = tm:getFontHeight(UIFont.Medium) end
-        cache = { view = v, pb = v.pb, pwho = v.pwho, zb = v.zb, zout = v.zout, fadeMs = fadeMs, lines = {} }
+        cache = { layoutVersion = 2, view = v, pb = v.pb, pwho = v.pwho, zb = v.zb, zout = v.zout, fadeMs = fadeMs, lines = {} }
         for i = 1, #built do
             local line = built[i]
             -- Measure only when the cached label changes; retain the original strip geometry.
