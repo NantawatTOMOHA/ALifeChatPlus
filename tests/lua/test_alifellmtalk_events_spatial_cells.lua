@@ -28,7 +28,7 @@ local b2 = body(30, 0, false, nil)
 local b3 = body(31, 0, false, nil)
 local b4 = body(4, 4, true, nil)
 local b5 = body(5, 5, false, "alife-owned")
-local snapshot = { bodies = {
+local snapshot = { complete = true, bodies = {
     { body = b1, x = 1, y = 1 },
     { body = b2, x = 30, y = 0 },
     { body = b3, x = 31, y = 0 },
@@ -87,6 +87,13 @@ count, sumX, sumY, usedIndex = M.ev.nearbyZombieCount(snapshot, perception, fall
 assert(usedIndex == false and count == 1 and sumX == 2 and sumY == 0,
     "legacy fallback must preserve exact alive/range/ownership filtering")
 assert(cellFallbackCalls == 1, "unavailable index must use the legacy list exactly once")
+
+-- A partial ProjectALife snapshot must not be trusted even if the cellOrder function exists.
+local incomplete = { complete = false, bodies = snapshot.bodies }
+perception.cellOrder = function() error("must not be called for incomplete snapshots") end
+count, sumX, sumY, usedIndex = M.ev.nearbyZombieCount(incomplete, perception, fallbackCell, 0, 0, 0)
+assert(usedIndex == false and count == 1 and sumX == 2,
+    "incomplete perception snapshots must use the complete legacy cell list")
 
 -- Missing cellOrder is also a supported old-version compatibility path.
 perception.cellOrder = nil
