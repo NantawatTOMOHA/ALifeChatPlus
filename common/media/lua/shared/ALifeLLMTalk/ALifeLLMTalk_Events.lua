@@ -57,8 +57,8 @@ function M.ev.nearbyZombieCount(snapshot, perception, cell, px, py, pz)
         end
     end
 
-    if type(snapshot) == "table" and type(snapshot.bodies) == "table"
-            and fn(perception, "cellOrder") then
+    if type(snapshot) == "table" and snapshot.complete == true
+            and type(snapshot.bodies) == "table" and fn(perception, "cellOrder") then
         local ok, order = pcall(perception.cellOrder, snapshot, px, py, pz, 30)
         if ok and type(order) == "table" then
             -- An empty order is a valid empty spatial result; do not fall back to a full scan.
