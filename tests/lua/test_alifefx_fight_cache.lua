@@ -89,4 +89,19 @@ assert(builds == 3, "age refresh must reuse cached text")
 assert(#draws == 2 and draws[2].alpha == 1, "refreshed fight must become visible again")
 assert(widthCalls == 6 and fontHeightCalls == 1, "only new text layouts are measured")
 
-print("PASS: ALifeFxFight paint-cache regression tests")
+-- partyRows() is only a poll-rate hint; it must be cached for one second while no fight is active.
+local partyCalls = 0
+ALifeLLMTalk.partyRows = function()
+    partyCalls = partyCalls + 1
+    return {}
+end
+F.view, F.askAt, F.partyAt, F.partyPresent = nil, -1e12, -1e12, false
+view = nil
+F.poll(2000)
+assert(partyCalls == 1, "first idle poll samples party presence")
+F.poll(2100)
+assert(partyCalls == 1, "idle party presence is reused within one second")
+F.poll(3001)
+assert(partyCalls == 2, "idle party presence refreshes after one second")
+
+print("PASS: ALifeFxFight paint-cache and party-poll regression tests")
